@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>bands</title><pre id="o">start</pre>
+<script type="module">
+import { similarOnline } from './js/online/similar.js';
+const src = await (await fetch('./js/online/similar.js')).text();
+const o = document.getElementById('o'); const say = (x) => { o.textContent += '\n' + x; };
+const bands = [...new Set([...src.matchAll(/live: \[(.*?)\] }/g)].flatMap((m) => m[1] ? eval(`[${m[1]}]`) : []))];
+await Promise.all([0,1,2,3].map(async () => { while (bands.length) { const b = bands.shift();
+  try { const q = `collection:etree AND NOT collection:stream_only AND NOT mediatype:collection AND creator:"${b}" AND source:(soundboard OR sbd OR matrix OR multitrack)`;
+  const r = await (await fetch(`https://archive.org/advancedsearch.php?q=${encodeURIComponent(q)}&fl%5B%5D=creator&rows=1&output=json`)).json(); say(`${b}: ${r.response.numFound} ${r.response.docs[0]?.creator ?? ''}`); } catch (e) { say(`${b} ERR ${e.message}`); } } }));
+for (const [t, a, g, s] of [['Comfortably Numb','moe.','','archive'],['x','Jack Johnson','','archive'],['x','Billy Strings','','archive'],['x','y','Rock','audius'],['x','y','Electronic','audius'],['x','y','Hip-Hop/Rap','audius'],['x','y','Pop','audius'],['שיר','זמר','','']]) {
+  const t0 = performance.now();
+  try { const l = await similarOnline({ title: t, artist: a, genre: g, remote: s ? { src: s } : null }); say(`== ${a} ${g} ${Math.round(performance.now()-t0)}ms: ` + l.map((x) => `${x.title} — ${x.artist}`).join(' | ')); } catch (e) { say(`== ${a} ERR ${e.message}`); } }
+say('FINISHED');
+</script>
