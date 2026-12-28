@@ -1,92 +1,99 @@
-import { h, icon, iconButton } from '../dom.js';
+import { h, icon } from '../dom.js';
 import { VirtualList } from '../virtuallist.js';
-import { cover, playButtons, trackList, trackMenu, trackRow } from '../tracks.js';
+import { cover, trackMenu, trackRow } from '../tracks.js';
 import { attempt, openDialog } from '../overlay.js';
 import { pickAndImport } from '../importui.js';
-import { emptyState, page } from './library.js';
+import { page } from './library.js';
 import { library, player, prefs } from '../../app.js';
 import { debounce, plural } from '../../core/util.js';
 import { reportError } from '../../core/events.js';
-import { openShow, searchShows, searchSongs } from '../../online/catalog.js';
-import { albums, searchPicks } from '../../online/picks.js';
+import { popularSongs, searchLive, searchSongs, startLive } from '../../online/catalog.js';
+import { albums } from '../../online/picks.js';
 
 // Kept while the app is open, so coming back to the search shows the same results at once.
-let online = { query: '', songs: null, shows: null };
+let online = { query: null, songs: null, live: null };
 
 const head = (id, title, sub = '') => ({ id: `head:${id}`, kind: 'head', title, sub });
 
-/** One search field for the library, albums that artists give away, and free music online. */
+/** One search field for the library and free music online. Every row is a song: a tap plays it. */
 export function searchView() {
-  let ids = { mine: [], songs: [] };
+  let ids = { mine: [], songs: [], live: [] };
   let busy = null;
-  const input = h('input', { type: 'search', placeholder: 'Songs, artists, concerts', 'aria-label': 'Search music', dir: 'auto',
+  const input = h('input', { type: 'search', placeholder: 'Song or artist', 'aria-label': 'Search music', dir: 'auto',
     autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', value: prefs.get('query', '') });
-  const song = (group) => (row) => {
+  const list = new VirtualList({ render: (row) => {
+    if (row.kind === 'head') return h('div', { class: 'list-head' }, h('h2', {}, row.title), row.sub ? h('span', { class: 'sub' }, row.sub) : null);
+    if (row.kind === 'note') return h('p', { class: 'list-note' }, row.title);
     const t = library.get(row.id) ?? row;
     return trackRow(t, {
-      onPlay: () => { input.blur(); if (t.id === player.track?.id) player.toggle(); else player.playTracks(ids[group], ids[group].indexOf(t.id)); },
-      onLike: group === 'songs' ? () => attempt(() => library.toggleFavorite(t.id)) : null,
+      onPlay: () => { input.blur(); if (t.id === player.track?.id) player.toggle(); else player.playTracks(ids[row.kind], ids[row.kind].indexOf(t.id)); },
+      onLike: () => attempt(() => library.toggleFavorite(t.id)),
       onMore: () => trackMenu(t),
     });
-  };
-  const RENDER = {
-    head: (x) => h('div', { class: 'list-head' }, h('h2', {}, x.title), x.sub ? h('span', { class: 'sub' }, x.sub) : null),
-    mine: song('mine'), song: song('songs'),
-    pick: (x) => line(x.title, `${x.artist} · Free download`, null, () => openPick(x.album)),
-    album: (x) => line(x.title, `${x.artist} · \u2066${plural(x.songs.length, 'song')}\u2069`, null, () => openPick(x)),
-    show: (x) => h('div', { class: 'track' }, h('a', { class: 'track-main', href: `#/show/${encodeURIComponent(x.key)}` }, cover(x.art), names(x.title, x.artist), icon('right'))),
-  };
-  const list = new VirtualList({ render: (x) => RENDER[x.kind](x) });
+  } });
 
   const draw = () => {
     const q = input.value.trim();
     const items = [];
-    const section = (id, title, kind, rows, sub) => { if (rows.length || sub) items.push(head(id, title, sub), ...rows.map((r) => ({ ...r, kind }))); };
-    if (!q) {
-      ids = { mine: [], songs: [] };
-      section('free', 'Free albums', 'album', albums, 'Given away by the artists');
-    } else {
-      const mine = library.search(q);
-      const fresh = online.query === q;
-      const songs = (fresh && Array.isArray(online.songs) ? online.songs : []).filter((t) => !library.isKept(t.id));
-      const state = (part) => (!fresh || part === null ? 'Searching…' : typeof part === 'string' ? part : part.length ? '' : 'Nothing found');
-      ids = { mine: mine.map((t) => t.id), songs: songs.map((t) => t.id) };
-      section('mine', 'Your library', 'mine', mine);
-      section('picks', 'Free from the artists', 'pick', searchPicks(q));
-      section('songs', 'Play online', 'song', songs, state(online.songs));
-      section('shows', 'Concerts and albums', 'show', fresh && Array.isArray(online.shows) ? online.shows : [], state(online.shows));
+    const mine = q ? library.search(q) : [];
+    const shown = new Set(mine.map((t) => t.id));
+    const fresh = online.query === q;
+    const found = (part) => (fresh && Array.isArray(online[part]) ? online[part].filter((t) => !shown.has(t.id)) : []);
+    const rows = { mine, live: found('live'), songs: found('songs') };
+    const titles = { mine: 'Your library', live: q ? 'Songs, live' : 'Try these', songs: q ? 'More songs' : 'Popular now' };
+    for (const part of ['mine', 'live', 'songs']) {
+      ids[part] = rows[part].map((t) => t.id);
+      if (rows[part].length) items.push(head(part, titles[part]), ...rows[part].map((t) => ({ ...t, kind: part })));
+    }
+    const waiting = !fresh || online.live === null || online.songs === null;
+    if (waiting) items.push(head('wait', '', 'Searching…'));
+    else if (!items.length) {
+      const failed = [online.live, online.songs].find((x) => typeof x === 'string');
+      items.push({ id: 'note', kind: 'note', title: failed ?? 'No free song was found. Songs by most well-known artists are not free.' });
     }
     list.setItems(items);
   };
 
   const ask = async () => {
     const q = input.value.trim();
+    if (online.query === q && Array.isArray(online.songs) && Array.isArray(online.live)) return;
     busy?.abort();
-    if (!q || (online.query === q && Array.isArray(online.songs) && Array.isArray(online.shows))) return;
     const run = (busy = new AbortController());
-    online = { query: q, songs: null, shows: null };
+    online = { query: q, songs: null, live: null };
     const get = async (part, search) => {
-      let found;
-      try { found = await search(q, run.signal); } catch (err) {
+      let result;
+      try { result = await search(); } catch (err) {
         if (run.signal.aborted) return;
         reportError(err, `search:${part}`);
-        found = navigator.onLine === false ? 'No internet connection' : 'Not available right now';
+        result = navigator.onLine === false ? 'There is no internet connection.' : 'The search is not available right now. Try again in a moment.';
       }
       if (run.signal.aborted) return;
-      if (part === 'songs' && Array.isArray(found)) library.visit(found);
-      online[part] = found;
+      if (Array.isArray(result)) library.visit(result);
+      online[part] = result;
       draw();
     };
-    get('songs', searchSongs);
-    get('shows', searchShows);
+    get('live', () => (q ? searchLive(q, run.signal) : startLive(run.signal)));
+    get('songs', () => (q ? searchSongs(q, run.signal) : popularSongs(run.signal)));
   };
   const later = debounce(ask, 450);
   input.addEventListener('input', () => { prefs.set('query', input.value); draw(); list.el.scrollTop = 0; later(); });
   const form = h('form', { class: 'search', role: 'search', onsubmit: (e) => { e.preventDefault(); input.blur(); later.flush(); } }, icon('search'), input);
   const off = [library.on('change', draw), player.on('track', () => list.refresh())];
-  draw();
   ask();
-  return { el: page('Search', null, [form, list.el]), scroller: list.el, destroy() { busy?.abort(); off.forEach((f) => f()); list.destroy(); } };
+  draw();
+  return { el: page('Search', null, [form, list.el]), scroller: list.el, destroy() {
+    busy?.abort();
+    if (online.live === null || online.songs === null) online = { query: null, songs: null, live: null };
+    off.forEach((f) => f());
+    list.destroy();
+  } };
+}
+
+/** Albums that can only be downloaded from the artists' own pages. Kept apart from the search on purpose. */
+export function freeAlbumsView() {
+  const list = new VirtualList({ render: (x) => line(x.title, `${x.artist} · \u2066${plural(x.songs.length, 'song')}\u2069`, null, () => openPick(x)) });
+  list.setItems(albums);
+  return { el: page('Free albums to download', null, list.el, { back: '#/settings' }), scroller: list.el, destroy: () => list.destroy() };
 }
 
 const names = (title, sub) => h('span', { class: 'track-text' }, h('span', { class: 'title', dir: 'auto' }, title), h('span', { class: 'sub', dir: 'auto' }, sub));
@@ -113,32 +120,4 @@ function openPick(album) {
     h('button', { type: 'button', class: 'sheet-cancel', onclick: () => close() }, 'Close'),
   ], { className: 'sheet form', label: album.title });
   return closed;
-}
-
-/** One concert or album from the Internet Archive. */
-export function showView(item) {
-  const back = '#/search';
-  const stop = new AbortController();
-  const heading = h('span', {}, 'Loading…');
-  const body = h('div', { class: 'scroll' }, emptyState('Loading', 'Getting the list of songs.'));
-  const el = page('', null, body, { back });
-  el.querySelector('h1').replaceChildren(heading);
-  let view = null;
-  openShow(item, stop.signal).then((show) => {
-    if (stop.signal.aborted) return;
-    heading.textContent = show.title;
-    library.visit(show.tracks);
-    const all = show.tracks.map((t) => t.id);
-    const header = h('div', { class: 'head-pad hero' }, cover(show.art, { size: 'full', className: 'cover hero-cover' }),
-      h('div', { class: 'sub', dir: 'auto' }, [show.artist, plural(all.length, 'song')].filter(Boolean).join(' · ')), playButtons(() => all),
-      h('button', { type: 'button', class: 'link', onclick: (e) => attempt(async () => { await library.keep(all); e.target.textContent = 'In your library'; e.target.disabled = true; }) }, 'Add all to library'));
-    view = trackList({ getTracks: () => all.map((id) => library.get(id)).filter(Boolean), header, empty: emptyState('No songs', 'This recording has no playable files.') });
-    body.replaceWith(view.el);
-  }).catch((err) => {
-    if (stop.signal.aborted) return;
-    reportError(err, 'show');
-    heading.textContent = 'Not available';
-    body.replaceChildren(emptyState('This could not be opened', navigator.onLine === false ? 'There is no internet connection.' : err.message));
-  });
-  return { el, destroy() { stop.abort(); view?.destroy(); } };
 }

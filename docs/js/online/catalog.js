@@ -1,3 +1,5 @@
+import { normalize } from '../core/util.js';
+
 /**
  * Free music on the internet, from two open sources:
  * - Audius: artists publish songs for free listening through its public interface. Played online, never saved.
@@ -25,24 +27,54 @@ const text = (v) => (Array.isArray(v) ? v.join(', ') : typeof v === 'string' || 
 /** Anyone can upload to Audius, also copies of other people's songs. Only verified artists and open licences are shown. */
 const isCleared = (t) => t.user?.is_verified === true || /\bCC\b|creative commons|public domain/i.test(t.license ?? '');
 
+const playable = (t) => t.is_streamable && !t.is_stream_gated && !t.is_delete && !t.is_unlisted && t.access?.stream !== false
+  && t.duration >= 45 && t.duration < LONGEST && isCleared(t);
+const fromAudius = (t) => song('audius', t.id, {
+  title: text(t.title), artist: text(t.user?.name), genre: text(t.genre), duration: t.duration || 0,
+  year: text(t.release_date).slice(0, 4), artId: t.artwork?.['480x480'] ?? null,
+});
+
 export async function searchSongs(query, signal) {
   const { data } = await json(`${AUDIUS}/tracks/search?query=${encodeURIComponent(query)}&limit=100&${APP}`, signal);
-  return (data ?? []).filter((t) => t.is_streamable && !t.is_stream_gated && !t.is_delete && !t.is_unlisted && t.access?.stream !== false
-    && t.duration >= 45 && t.duration < LONGEST && isCleared(t)).slice(0, 40)
-    .map((t) => song('audius', t.id, {
-      title: text(t.title), artist: text(t.user?.name), genre: text(t.genre), duration: t.duration || 0,
-      year: text(t.release_date).slice(0, 4), artId: t.artwork?.['480x480'] ?? null,
-    }));
+  return (data ?? []).filter(playable).slice(0, 40).map(fromAudius);
 }
 
-export async function searchShows(query, signal) {
-  const words = query.replace(/[^\p{L}\p{N}\p{M}' ]+/gu, ' ').split(/\s+/).filter(Boolean).map((w) => `"${w}"`);
+/** Songs from free live recordings, found by song name or by artist. Every result is one playable song. */
+export async function searchLive(query, signal) {
+  const words = query.replace(/[^\p{L}\p{N}\p{M}' ]+/gu, ' ').split(/\s+/).filter(Boolean);
   if (!words.length) return [];
-  const each = words.map((w) => `(title:${w} OR creator:${w})`).join(' AND ');
-  const q = `(collection:etree OR (collection:netlabels AND licenseurl:*)) AND NOT collection:stream_only AND NOT mediatype:collection AND ${each}`;
-  const fields = ['identifier', 'title', 'creator', 'year'].map((f) => `&fl%5B%5D=${f}`).join('');
-  const { response } = await json(`${ARCHIVE}/advancedsearch.php?q=${encodeURIComponent(q)}${fields}&sort%5B%5D=${encodeURIComponent('downloads desc')}&rows=20&output=json`, signal);
-  return (response?.docs ?? []).map((d) => ({ id: `show:${d.identifier}`, key: d.identifier, title: text(d.title) || d.identifier, artist: text(d.creator), art: artOf(d.identifier) }));
+  const each = words.map((w) => `(title:"${w}" OR creator:"${w}")`).join(' AND ');
+  const q = `(collection:etree OR (collection:netlabels AND licenseurl:*)) AND NOT collection:stream_only AND NOT mediatype:collection AND ((${each}) OR description:"${words.join(' ')}")`;
+  const { response } = await json(`${ARCHIVE}/advancedsearch.php?q=${encodeURIComponent(q)}&fl%5B%5D=identifier&sort%5B%5D=${encodeURIComponent('downloads desc')}&rows=6&output=json`, signal);
+  const shows = await Promise.allSettled((response?.docs ?? []).map((d) => openShow(d.identifier, signal)));
+  if (shows.length && shows.every((r) => r.status === 'rejected')) throw shows[0].reason;
+  const want = normalize(query).split(' ').filter(Boolean);
+  const has = (text) => { const key = normalize(text); return want.every((w) => key.includes(w)); };
+  const all = shows.flatMap((r) => (r.status === 'fulfilled' ? r.value.tracks : [])).filter((t) => has(`${t.title} ${t.artist}`));
+  return once([...all.filter((t) => has(t.title)), ...all.filter((t) => !has(t.title))]).slice(0, 40);
+}
+
+/** Leaves out tuning and applause, and keeps one version of every song. */
+function once(tracks) {
+  const seen = new Set();
+  return tracks.filter((t) => {
+    const key = normalize(`${t.title}|${t.artist}`);
+    if (t.duration < 45 || seen.has(key) || /^(intro|outro|crowd|tuning|banter|applause|encore|talk|stage|band intro|\W*$)/i.test(t.title)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+const START = ['johnmayer2008-08-02.DPA4023.flac16', 'jjohnson2004-08-28.at831.baracus.shnf'];
+/** Something to play before anything was typed. */
+export async function startLive(signal) {
+  const shows = await Promise.allSettled(START.map((id) => openShow(id, signal)));
+  if (shows.every((r) => r.status === 'rejected')) throw shows[0].reason;
+  return shows.flatMap((r) => (r.status === 'fulfilled' ? once(r.value.tracks).slice(0, 10) : []));
+}
+export async function popularSongs(signal) {
+  const { data } = await json(`${AUDIUS}/tracks/trending?time=week&limit=100&${APP}`, signal);
+  return (data ?? []).filter((t) => playable(t) && t.duration < 480).slice(0, 25).map(fromAudius);
 }
 
 const artOf = (item) => `${ARCHIVE}/services/img/${encodeURIComponent(item)}`;
@@ -58,7 +90,7 @@ export async function openShow(item, signal) {
   const artist = text(m.creator);
   const title = text(m.title);
   const tracks = use.map((f, i) => song('archive', `${item}/${f.name}`, {
-    title: text(f.title) || f.name.replace(/^.*\//, '').replace(/\.mp3$/i, ''), artist: text(f.creator || f.artist) || artist, album: title, albumArtist: artist,
+    title: (text(f.title) || f.name.replace(/^.*\//, '').replace(/\.mp3$/i, '')).replace(/[\s>-]+$/, ''), artist: text(f.creator || f.artist) || artist, album: title, albumArtist: artist,
     trackNo: parseInt(f.track, 10) || i + 1, duration: seconds(f.length), year: text(m.year || m.date).slice(0, 4), artId: artOf(item),
   })).sort((a, b) => a.trackNo - b.trackNo);
   return { title, artist, tracks, art: artOf(item) };

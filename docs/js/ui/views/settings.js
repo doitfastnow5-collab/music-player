@@ -73,7 +73,7 @@ export function settingsView() {
   };
 
   const body = h('div', { class: 'scroll' },
-    group('Music', button('Import music', pickAndImport), storage),
+    group('Music', button('Import music', pickAndImport), button('Free albums to download', () => { location.hash = '#/free'; }), storage),
     group('Backup', h('p', { class: 'note' }, 'Saves playlists, favorites, history and edited details. Audio is not included, so keep your original files.'),
       button('Save backup', backup), button('Restore backup', restore)),
     group('This device', offline,

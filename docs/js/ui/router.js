@@ -1,6 +1,6 @@
 import { h, icon } from './dom.js';
 import { albumsView, artistsView, groupView, songsView } from './views/library.js';
-import { searchView, showView } from './views/search.js';
+import { freeAlbumsView, searchView } from './views/search.js';
 import { favoritesView, playlistsView, playlistView, recentView } from './views/playlists.js';
 import { settingsView } from './views/settings.js';
 import { reportError } from '../core/events.js';
@@ -10,7 +10,7 @@ const ROUTES = [
   [/^\/album\/(.+)$/, (k) => groupView('album', k), 'library'], [/^\/artist\/(.+)$/, (k) => groupView('artist', k), 'library'],
   [/^\/playlists$/, playlistsView, 'playlists'], [/^\/playlist\/(.+)$/, playlistView, 'playlists'],
   [/^\/favorites$/, favoritesView, 'playlists'], [/^\/recent$/, recentView, 'playlists'],
-  [/^\/search$/, searchView, 'search'], [/^\/show\/(.+)$/, showView, 'search'], [/^\/settings$/, settingsView, 'settings'],
+  [/^\/search$/, searchView, 'search'], [/^\/free$/, freeAlbumsView, 'settings'], [/^\/settings$/, settingsView, 'settings'],
 ];
 const TABS = [['library', '#/library/songs', 'note', 'Library'], ['playlists', '#/playlists', 'list', 'Playlists'],
   ['search', '#/search', 'search', 'Search'], ['settings', '#/settings', 'gear', 'Settings']];

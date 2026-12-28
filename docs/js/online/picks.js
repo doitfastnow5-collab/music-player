@@ -1,5 +1,3 @@
-import { normalize } from '../core/util.js';
-
 /**
  * Albums that the artists themselves (or, for the Hidabroot collections, the site that released them) give away.
  * The songs are not copied here: only names, the official page, and Bandcamp's own player where there is one.
@@ -27,9 +25,3 @@ const ALBUMS = [
 ];
 
 export const albums = ALBUMS.map((a, i) => ({ ...a, id: `pick:${i}`, songs: a.songs.map((s) => (Array.isArray(s) ? { artist: s[0], title: s[1] } : { artist: a.artist, title: s })) }));
-const INDEX = albums.flatMap((album) => album.songs.map((s, i) => ({ id: `${album.id}:${i}`, ...s, album, key: normalize(`${s.title} ${s.artist} ${album.artist} ${album.title}`) })));
-
-export function searchPicks(query) {
-  const words = normalize(query).split(' ').filter(Boolean);
-  return words.length ? INDEX.filter((s) => words.every((w) => s.key.includes(w))) : [];
-}

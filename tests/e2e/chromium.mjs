@@ -62,21 +62,19 @@ await test('import: songs, tags, artwork, bad files reported', async () => {
   await page.locator('.track img').first().waitFor();
   await page.screenshot({ path: '/tmp/s-library.png' });
 });
-await test('online search: play, like, playlist, save a concert, free albums', async () => {
+await test('online search: play, like, playlist, save a song, free albums', async () => {
   const b2 = await chromium.launch({ args: ['--autoplay-policy=user-gesture-required'] }); const c2 = await b2.newContext({ ...iphone, serviceWorkers: 'block' }); await mockMusic(c2); const p2 = await c2.newPage(); const errs = []; p2.on('pageerror', (e) => errs.push(e.message)); p2.on('console', (m2) => { if (/Content Security/.test(m2.text())) errs.push(m2.text()); });
   const B = (n) => p2.getByRole('button', { name: n, exact: true }); const lib = (f) => p2.evaluate(`import('./js/app.js').then(${f})`);
-  await p2.goto(`${URL_}#/search`); await p2.getByText('Free albums').waitFor(); await p2.screenshot({ path: '/tmp/s-free.png' });
-  const field = p2.getByRole('searchbox'); await field.fill('דרכך'); await p2.locator('.track', { hasText: 'ישי ריבו' }).first().waitFor({ timeout: 2000 }); await field.fill('sun');
-  const r = p2.locator('.track', { hasText: 'Sun Song 1' }); await r.waitFor({ timeout: 5000 }); await p2.locator('.track', { hasText: 'Sun Live' }).waitFor(); await p2.waitForTimeout(200); await p2.screenshot({ path: '/tmp/s-online.png' });
-  await r.locator('.track-main').click(); await p2.waitForFunction(() => { const a = document.querySelector('audio'); return !a.paused && a.currentTime > 0.3; }, null, { timeout: 8000 });
-  assert.equal(await lib(({ library }) => library.size), 0); await r.getByRole('button', { name: 'Add to favorites' }).click(); await p2.getByText('Your library').waitFor();
-  assert.deepEqual(await lib(({ library, player }) => [library.size, library.favorites().length, player.track.title, player.playing, player.queue.length]), [1, 1, 'Sun Song 1', true, 2]);
-  await p2.locator('.track', { hasText: 'Sun Song 2' }).getByRole('button', { name: /More options/ }).click(); await B('Add to playlist').click(); await B('New playlist').click(); await p2.getByRole('textbox', { name: 'Playlist name' }).fill('Mix'); await B('Create').click();
-  await p2.waitForFunction(async () => { const { library } = await import('./js/app.js'); return library.playlists()[0]?.trackIds.length === 1 && library.size === 2; });
-  await p2.locator('.track', { hasText: 'Sun Live' }).locator('a').click(); await p2.locator('.track', { hasText: 'Opening' }).waitFor({ timeout: 5000 }); await p2.screenshot({ path: '/tmp/s-show.png' }); await B('Add all to library').click();
-  await p2.waitForFunction(async () => { const { library } = await import('./js/app.js'); return library.all().filter((t) => t.remote.src === 'archive' && t.size > 0).length === 2; }, null, { timeout: 8000 });
-  await p2.reload(); await p2.waitForSelector('.page'); assert.deepEqual(await lib(async ({ library, player }) => [library.size, library.favorites().length, library.playlists()[0].trackIds.length, player.track?.title]), [4, 1, 1, 'Sun Song 1']);
-  await p2.goto(`${URL_}#/search`); await field.fill('גבי'); await p2.locator('.track', { hasText: 'גבי ודבי' }).locator('button').click(); await p2.locator('iframe.embed').waitFor(); await p2.waitForTimeout(300); await p2.screenshot({ path: '/tmp/s-pick.png' });
+  const T = (x) => p2.locator('#view .track', { has: p2.locator('.title', { hasText: new RegExp(`^${x}$`) }) }).first(); const kept = (n) => p2.waitForFunction(async (k) => (await import('./js/app.js')).library.all().filter((t) => t.size > 0).length === k, n, { timeout: 8000 });
+  await p2.goto(`${URL_}#/search`); await T('Hit Song').waitFor({ timeout: 5000 }); await T('Opening').waitFor(); assert.equal(await T('Tuning').count(), 0); assert.equal(await p2.locator('#view .vlist a').count(), 0); await p2.screenshot({ path: '/tmp/s-free.png' });
+  const field = p2.getByRole('searchbox'); await field.fill('sun'); await T('Sun Song 1').waitFor({ timeout: 5000 }); await T('Closing').waitFor(); assert.equal(await T('Hit Song').count(), 0); assert.equal(await T('Sun Song 4').count(), 0); await p2.screenshot({ path: '/tmp/s-online.png' });
+  await T('Sun Song 1').locator('.track-main').click(); await p2.waitForFunction(() => { const a = document.querySelector('audio'); return !a.paused && a.currentTime > 0.3; }, null, { timeout: 8000 }); assert.equal(new URL(p2.url()).hash, '#/search');
+  assert.equal(await lib(({ library }) => library.size), 0); await T('Sun Song 1').getByRole('button', { name: 'Add to favorites' }).click(); await p2.getByText('Your library').waitFor();
+  await T('Closing').getByRole('button', { name: /More options/ }).click(); await B('Add to playlist').click(); await B('New playlist').click(); await p2.getByRole('textbox', { name: 'Playlist name' }).fill('Mix'); await B('Create').click(); await kept(1);
+  assert.deepEqual(await lib(({ library, player }) => [library.size, library.favorites().length, library.playlists()[0].trackIds.length, player.track.title, player.playing]), [2, 1, 1, 'Sun Song 1', true]);
+  await p2.reload(); await p2.waitForSelector('.page'); assert.deepEqual(await lib(({ library, player }) => [library.size, library.favorites().length, player.track?.title]), [2, 1, 'Sun Song 1']);
+  await p2.goto(`${URL_}#/search`); await field.fill('zzzz'); await p2.getByText('No free song was found').waitFor({ timeout: 5000 });
+  await p2.goto(`${URL_}#/free`); await p2.locator('.track', { hasText: 'הדג נחש' }).locator('button').click(); await p2.locator('iframe.embed').waitFor();
   assert.deepEqual(errs, []); await b2.close();
 });
 await test('import: a ZIP album goes in directly; a ZIP without songs and a cut-off ZIP are reported', async () => {
