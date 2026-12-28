@@ -3,6 +3,7 @@ import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:f
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { serve } from './server.mjs';
+import { mockMusic } from './mock.mjs';
 const { chromium, devices } = createRequire('/opt/npm-tools/node_modules/')('playwright');
 const FX = '/tmp/fx/'; const URL_ = 'http://localhost:8123/player/';
 const root = new URL('../../docs/', import.meta.url).pathname;
@@ -16,7 +17,8 @@ async function launch() {
   page = ctx.pages()[0] ?? await ctx.newPage();
   page.on('pageerror', (e) => problems.push(`pageerror ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') problems.push(`console ${m.text()}`); });
-  ctx.on('request', (r) => { if (!/^(http:\/\/localhost:8123\/player\/|blob:|data:)/.test(r.url())) external.push(r.url()); });
+  await mockMusic(ctx);
+  ctx.on('request', (r) => { if (!/^(http:\/\/localhost:8123\/player\/|blob:|data:|https:\/\/(api\.audius\.co|archive\.org)\/)/.test(r.url())) external.push(r.url()); });
   await page.goto(URL_); await page.waitForSelector('.page');
 }
 const st = () => page.evaluate(async () => { const { player: p, library: l, engine: e } = await import('./js/app.js'); const a = document.querySelector('audio');
@@ -36,7 +38,7 @@ async function test(name, fn) {
 await launch();
 
 await test('starts empty, with working empty states and no songs in the code', async () => {
-  for (const [h, t] of [['library/songs', 'No music yet'], ['library/albums', 'No music yet'], ['library/artists', 'No music yet'], ['favorites', 'No favorites yet'], ['recent', 'Nothing played yet'], ['search', 'There is no music to search yet.'], ['playlists', 'You have no playlists yet.']]) {
+  for (const [h, t] of [['library/songs', 'No music yet'], ['library/albums', 'No music yet'], ['library/artists', 'No music yet'], ['favorites', 'No favorites yet'], ['recent', 'Nothing played yet'], ['playlists', 'You have no playlists yet.']]) {
     await page.evaluate((x) => { location.hash = `#/${x}`; }, h); await page.locator('.empty', { hasText: t }).waitFor({ timeout: 2000 }); }
   assert.equal((await st()).size, 0); assert.ok(await page.locator('#mini').isHidden());
   assert.equal(await page.locator('.row-buttons:visible').count(), 0);
@@ -59,6 +61,23 @@ await test('import: songs, tags, artwork, bad files reported', async () => {
   const arts = await page.evaluate(async () => (await (await import('./js/app.js')).db.getAll('art')).length); assert.equal(arts, 1);
   await page.locator('.track img').first().waitFor();
   await page.screenshot({ path: '/tmp/s-library.png' });
+});
+await test('online search: play, like, playlist, save a concert, free albums', async () => {
+  const b2 = await chromium.launch({ args: ['--autoplay-policy=user-gesture-required'] }); const c2 = await b2.newContext({ ...iphone, serviceWorkers: 'block' }); await mockMusic(c2); const p2 = await c2.newPage(); const errs = []; p2.on('pageerror', (e) => errs.push(e.message)); p2.on('console', (m2) => { if (/Content Security/.test(m2.text())) errs.push(m2.text()); });
+  const B = (n) => p2.getByRole('button', { name: n, exact: true }); const lib = (f) => p2.evaluate(`import('./js/app.js').then(${f})`);
+  await p2.goto(`${URL_}#/search`); await p2.getByText('Free albums').waitFor(); await p2.screenshot({ path: '/tmp/s-free.png' });
+  const field = p2.getByRole('searchbox'); await field.fill('דרכך'); await p2.locator('.track', { hasText: 'ישי ריבו' }).first().waitFor({ timeout: 2000 }); await field.fill('sun');
+  const r = p2.locator('.track', { hasText: 'Sun Song 1' }); await r.waitFor({ timeout: 5000 }); await p2.locator('.track', { hasText: 'Sun Live' }).waitFor(); await p2.waitForTimeout(200); await p2.screenshot({ path: '/tmp/s-online.png' });
+  await r.locator('.track-main').click(); await p2.waitForFunction(() => { const a = document.querySelector('audio'); return !a.paused && a.currentTime > 0.3; }, null, { timeout: 8000 });
+  assert.equal(await lib(({ library }) => library.size), 0); await r.getByRole('button', { name: 'Add to favorites' }).click(); await p2.getByText('Your library').waitFor();
+  assert.deepEqual(await lib(({ library, player }) => [library.size, library.favorites().length, player.track.title, player.playing, player.queue.length]), [1, 1, 'Sun Song 1', true, 2]);
+  await p2.locator('.track', { hasText: 'Sun Song 2' }).getByRole('button', { name: /More options/ }).click(); await B('Add to playlist').click(); await B('New playlist').click(); await p2.getByRole('textbox', { name: 'Playlist name' }).fill('Mix'); await B('Create').click();
+  await p2.waitForFunction(async () => { const { library } = await import('./js/app.js'); return library.playlists()[0]?.trackIds.length === 1 && library.size === 2; });
+  await p2.locator('.track', { hasText: 'Sun Live' }).locator('a').click(); await p2.locator('.track', { hasText: 'Opening' }).waitFor({ timeout: 5000 }); await p2.screenshot({ path: '/tmp/s-show.png' }); await B('Add all to library').click();
+  await p2.waitForFunction(async () => { const { library } = await import('./js/app.js'); return library.all().filter((t) => t.remote.src === 'archive' && t.size > 0).length === 2; }, null, { timeout: 8000 });
+  await p2.reload(); await p2.waitForSelector('.page'); assert.deepEqual(await lib(async ({ library, player }) => [library.size, library.favorites().length, library.playlists()[0].trackIds.length, player.track?.title]), [4, 1, 1, 'Sun Song 1']);
+  await p2.goto(`${URL_}#/search`); await field.fill('גבי'); await p2.locator('.track', { hasText: 'גבי ודבי' }).locator('button').click(); await p2.locator('iframe.embed').waitFor(); await p2.waitForTimeout(300); await p2.screenshot({ path: '/tmp/s-pick.png' });
+  assert.deepEqual(errs, []); await b2.close();
 });
 await test('import: a ZIP album goes in directly; a ZIP without songs and a cut-off ZIP are reported', async () => {
   const c2 = await (await chromium.launch()).newContext({ ...iphone }); const p2 = await c2.newPage(); const errs = []; p2.on('pageerror', (e) => errs.push(e.message)); await p2.goto(URL_);
@@ -152,7 +171,7 @@ await test('menu: play next, add to queue, favorite', async () => {
 });
 await test('search in English and Hebrew, by artist and file name', async () => {
   await tab('Search'); const f = page.getByRole('searchbox');
-  for (const [q, n] of [['brav', 1], ['tone band', 4], ['שיר', 1], ['זמר ארוך', 1], ['zzz', 0], ['OPUS', 1]]) { await f.fill(q); assert.equal(await page.locator('#view .track').count(), n, q); }
+  for (const [q, n] of [['brav', 1], ['tone band', 4], ['שיר', 1], ['זמר ארוך', 1], ['zzz', 0], ['OPUS', 1]]) { await f.fill(q); assert.equal(await page.locator('#view .track:has(.time)').count(), n, q); }
   await f.fill('delta'); await row('Delta').locator('.track-main').click(); await until((x) => x.title === 'Delta' && x.t > 0.1, 'plays from search'); await f.fill('');
 });
 await test('playlists: create, add, reorder, rename, remove, delete', async () => {

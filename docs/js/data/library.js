@@ -1,5 +1,6 @@
 import { Emitter, reportError } from '../core/events.js';
 import { collator, normalize, uid } from '../core/util.js';
+import { canSave, fetchSong } from '../online/catalog.js';
 
 const ART_CACHE = 240;
 
@@ -7,6 +8,7 @@ const ART_CACHE = 240;
 export class Library extends Emitter {
   #db;
   #tracks = new Map();
+  #visiting = new Map(); // online songs that were found or played, but not added
   #playlists = new Map();
   #keys = new Map(); // id -> search text
   #art = new Map(); // `${id}:${size}` -> object URL, oldest first
@@ -25,8 +27,9 @@ export class Library extends Emitter {
 
   /* ---------- reading ---------- */
   get size() { return this.#tracks.size; }
-  get(id) { return this.#tracks.get(id); }
-  has(id) { return this.#tracks.has(id); }
+  get(id) { return this.#tracks.get(id) ?? this.#visiting.get(id); }
+  has(id) { return this.#tracks.has(id) || this.#visiting.has(id); }
+  isKept(id) { return this.#tracks.has(id); }
   all() { return [...this.#tracks.values()]; }
   totalBytes() { let n = 0; for (const t of this.#tracks.values()) n += t.size || 0; return n; }
   findByFingerprint(fp) { for (const t of this.#tracks.values()) if (t.fp === fp) return t; return undefined; }
@@ -86,8 +89,48 @@ export class Library extends Emitter {
 
   async file(id) {
     const rec = await this.#db.get('files', id);
-    if (!rec) return null;
+    if (!rec) return this.#online(id);
     return rec.blob ?? new Blob([rec.buffer], { type: rec.type });
+  }
+
+  /** Gets an online song. If it is in the library and its source allows it, it is also saved. */
+  async #online(id) {
+    const track = this.get(id);
+    if (!track?.remote) return null;
+    const audio = await fetchSong(track);
+    if (typeof audio !== 'string' && canSave(track.remote) && this.#tracks.has(id)) {
+      this.#save(id, audio).catch((err) => reportError(err, 'online:save')); // it still plays when the phone is full
+    }
+    return audio;
+  }
+
+  async #save(id, blob) {
+    const buffer = await blob.arrayBuffer();
+    if (!this.#tracks.has(id) || this.#removing.has(id)) return;
+    await this.#db.put('files', { id, buffer, type: blob.type });
+    if (this.#tracks.has(id)) await this.update(id, { size: blob.size }); else await this.#db.delete('files', id);
+  }
+
+  /** Makes found online songs playable without adding them to the library. */
+  visit(tracks) { for (const t of tracks) if (!this.has(t.id)) this.#visiting.set(t.id, t); }
+
+  /** Adds online songs to the library. */
+  async keep(ids) {
+    const now = Date.now();
+    const fresh = [].concat(ids).filter((id) => !this.#tracks.has(id) && this.#visiting.has(id)).map((id) => ({ ...this.#visiting.get(id), addedAt: now }));
+    if (!fresh.length) return;
+    await this.#db.tx('tracks', 'readwrite', (s) => { for (const t of fresh) s.tracks.put(t); });
+    for (const t of fresh) { this.#visiting.delete(t.id); this.#tracks.set(t.id, t); this.#index(t); }
+    this.emit('change', { kind: 'add', ids: fresh.map((t) => t.id) });
+    this.#download(fresh.filter((t) => canSave(t.remote)).map((t) => t.id));
+  }
+
+  /** Saves added songs one after another, so they also play without internet. */
+  async #download(ids) {
+    for (const id of ids) {
+      if (!this.#tracks.has(id) || this.#tracks.get(id).size) continue;
+      try { await this.file(id); } catch (err) { reportError(err, 'online:download'); return; } // tried again when played
+    }
   }
 
   /* ---------- writing ---------- */
@@ -115,6 +158,8 @@ export class Library extends Emitter {
   }
 
   async update(id, patch, art) {
+    const visitor = this.#visiting.get(id);
+    if (visitor) { this.#visiting.set(id, { ...visitor, ...patch }); this.emit('change', { kind: 'update', ids: [id] }); return; }
     const track = this.#tracks.get(id);
     if (!track || this.#removing.has(id)) return;
     const next = { ...track, ...patch };
@@ -151,19 +196,25 @@ export class Library extends Emitter {
         for (const p of lists) s.playlists.put(p);
       });
     } finally { for (const id of gone) this.#removing.delete(id); }
-    for (const id of gone) { this.#tracks.delete(id); this.#keys.delete(id); }
+    for (const id of gone) {
+      const t = this.#tracks.get(id);
+      this.#tracks.delete(id);
+      this.#keys.delete(id);
+      if (t.remote) this.#visiting.set(id, { ...t, favorite: 0, size: 0 }); // still found by the search
+    }
     for (const p of lists) this.#playlists.set(p.id, p);
     this.emit('change', { kind: 'remove', ids: [...gone] });
     if (lists.length) this.emit('playlists');
   }
 
-  toggleFavorite(id) {
+  async toggleFavorite(id) {
+    await this.keep(id);
     const t = this.#tracks.get(id);
-    return t ? this.update(id, { favorite: t.favorite ? 0 : Date.now() }) : Promise.resolve();
+    if (t) await this.update(id, { favorite: t.favorite ? 0 : Date.now() });
   }
 
   markPlayed(id) {
-    const t = this.#tracks.get(id);
+    const t = this.get(id);
     return t ? this.update(id, { lastPlayedAt: Date.now(), playCount: (t.playCount || 0) + 1 }) : Promise.resolve();
   }
 
@@ -179,6 +230,7 @@ export class Library extends Emitter {
   playlist(id) { return this.#playlists.get(id); }
 
   async createPlaylist(name, trackIds = []) {
+    await this.keep(trackIds);
     const now = Date.now();
     const p = { id: uid(), name, trackIds: [...new Set(trackIds)], createdAt: now, updatedAt: now };
     await this.#savePlaylist(p);
@@ -189,6 +241,7 @@ export class Library extends Emitter {
 
   /** Adds songs that are not in the playlist yet. Resolves with how many were added. */
   async addToPlaylist(id, trackIds) {
+    await this.keep(trackIds);
     let added = 0;
     await this.#editPlaylist(id, (p) => {
       const have = new Set(p.trackIds);
@@ -235,10 +288,10 @@ export class Library extends Emitter {
   }
 
   /* ---------- artwork ---------- */
-  peekArt(artId, size = 'thumb') { return this.#art.get(`${artId}:${size}`); }
+  peekArt(artId, size = 'thumb') { return isLink(artId) ? artId : this.#art.get(`${artId}:${size}`); }
 
   artURL(artId, size = 'thumb') {
-    if (!artId) return Promise.resolve(null);
+    if (!artId || isLink(artId)) return Promise.resolve(artId || null);
     const key = `${artId}:${size}`;
     const hit = this.#art.get(key);
     if (hit) { this.#art.delete(key); this.#art.set(key, hit); return Promise.resolve(hit); }
@@ -260,6 +313,7 @@ export class Library extends Emitter {
   }
 
   async artBlob(artId) {
+    if (isLink(artId)) return fetch(artId, { credentials: 'omit' }).then((r) => (r.ok ? r.blob() : null)).catch(() => null);
     const rec = artId && await this.#db.get('art', artId);
     return rec ? new Blob([rec.full], { type: rec.type }) : null;
   }
@@ -276,8 +330,8 @@ export class Library extends Emitter {
     const fp = (id) => this.#tracks.get(id)?.fp;
     return {
       format: 'player-backup', version: 1, exportedAt: new Date().toISOString(),
-      tracks: this.all().map(({ fp: f, title, artist, album, albumArtist, trackNo, discNo, year, genre, favorite, lastPlayedAt, playCount }) =>
-        ({ fp: f, title, artist, album, albumArtist, trackNo, discNo, year, genre, favorite, lastPlayedAt, playCount })),
+      tracks: this.all().map(({ fp: f, title, artist, album, albumArtist, trackNo, discNo, year, genre, favorite, lastPlayedAt, playCount, remote, duration, artId }) =>
+        ({ fp: f, title, artist, album, albumArtist, trackNo, discNo, year, genre, favorite, lastPlayedAt, playCount, ...(remote ? { remote, duration, artId: isLink(artId) ? artId : null } : {}) })),
       playlists: this.playlists().map((p) => ({ name: p.name, tracks: p.trackIds.map(fp).filter(Boolean) })),
     };
   }
@@ -294,9 +348,12 @@ export class Library extends Emitter {
     let missing = 0;
     for (const b of data.tracks) {
       const t = byFp.get(b?.fp);
-      if (!t) { missing++; continue; }
+      const online = !t && ['audius', 'archive'].includes(b?.remote?.src) && text(b.remote.key) && b.fp === `${b.remote.src}:${b.remote.key}`
+        ? { id: b.fp, fp: b.fp, remote: { src: b.remote.src, key: b.remote.key }, title: '', duration: num(b.duration), size: 0, mime: 'audio/mpeg', fileName: '', addedAt: Date.now(), artId: isLink(b.artId) ? b.artId : null } : null;
+      if (!t && !online) { missing++; continue; }
+      if (online) byFp.set(b.fp, online);
       changed.push({
-        ...t, title: text(b.title) || t.title, artist: text(b.artist), album: text(b.album), albumArtist: text(b.albumArtist),
+        ...(t ?? online), title: text(b.title) || t?.title || 'Unknown song', artist: text(b.artist), album: text(b.album), albumArtist: text(b.albumArtist),
         trackNo: num(b.trackNo), discNo: num(b.discNo), year: text(b.year), genre: text(b.genre),
         favorite: num(b.favorite), lastPlayedAt: num(b.lastPlayedAt), playCount: num(b.playCount),
       });
@@ -312,7 +369,7 @@ export class Library extends Emitter {
       for (const t of changed) s.tracks.put(t);
       for (const p of lists) s.playlists.put(p);
     });
-    for (const t of changed) { this.#tracks.set(t.id, t); this.#index(t); }
+    for (const t of changed) { this.#visiting.delete(t.id); this.#tracks.set(t.id, t); this.#index(t); }
     for (const p of lists) this.#playlists.set(p.id, p);
     this.emit('change', { kind: 'update', ids: changed.map((t) => t.id) });
     this.emit('playlists');
@@ -320,6 +377,7 @@ export class Library extends Emitter {
   }
 }
 
+const isLink = (artId) => typeof artId === 'string' && artId.startsWith('https://');
 const albumOrder = (a, b) => (a.discNo || 0) - (b.discNo || 0) || (a.trackNo || 0) - (b.trackNo || 0)
   || collator.compare(a.title, b.title);
 

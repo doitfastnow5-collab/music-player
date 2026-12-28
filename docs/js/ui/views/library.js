@@ -1,17 +1,17 @@
 import { h, icon, iconButton } from '../dom.js';
 import { VirtualList } from '../virtuallist.js';
-import { cover, playButtons, trackList, trackMenu, trackRow } from '../tracks.js';
+import { cover, playButtons, trackList } from '../tracks.js';
 import { actionSheet } from '../overlay.js';
 import { pickAndImport } from '../importui.js';
-import { library, player, prefs } from '../../app.js';
+import { library, prefs } from '../../app.js';
 import { plural } from '../../core/util.js';
 
 export const importButton = () => iconButton('plus', 'Import music', pickAndImport);
 
 export const emptyState = (title, text, action) => h('div', { class: 'empty' }, icon('note'), h('h2', {}, title), h('p', {}, text), action);
 
-const noMusic = () => emptyState('No music yet', 'Import songs or a ZIP of an album from the Files app. They are stored only on this device.',
-  h('button', { type: 'button', class: 'btn primary', onclick: pickAndImport }, 'Import music'));
+const noMusic = () => emptyState('No music yet', 'Search for free music, or import songs or a ZIP of an album from the Files app.',
+  h('div', { class: 'row-buttons' }, h('a', { class: 'btn primary', href: '#/search' }, 'Search music'), h('button', { type: 'button', class: 'btn', onclick: pickAndImport }, 'Import music')));
 
 export function page(title, actions, body, { back = null } = {}) {
   return h('section', { class: 'page' },
@@ -74,29 +74,4 @@ export function groupView(kind, key) {
     h('div', { class: 'sub', dir: 'auto' }, [g.sub, plural(g.tracks.length, 'song')].filter(Boolean).join(' · ')), playButtons(() => view.ids()));
   const view = trackList({ getTracks: () => find()?.tracks ?? [], header, empty: emptyState('Nothing here', 'These songs were removed.') });
   return { el: page(g.name, null, view.el, { back }), scroller: view.el, destroy: view.destroy };
-}
-
-export function searchView() {
-  let found = [];
-  const input = h('input', { type: 'search', placeholder: 'Songs, artists, albums', 'aria-label': 'Search your library', dir: 'auto',
-    autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', value: prefs.get('query', '') });
-  const message = h('p', {});
-  const list = new VirtualList({
-    empty: h('div', { class: 'empty' }, icon('search'), message),
-    render: (t, i) => trackRow(t, {
-      onPlay: () => { input.blur(); if (t.id === player.track?.id) player.toggle(); else player.playTracks(found.map((x) => x.id), i); },
-      onMore: () => trackMenu(t),
-    }),
-  });
-  const update = () => {
-    const q = input.value.trim();
-    found = library.search(q);
-    message.textContent = !library.size ? 'There is no music to search yet.' : q ? `No results for “${q}”` : 'Search by title, artist, album or file name.';
-    list.setItems(found);
-  };
-  input.addEventListener('input', () => { prefs.set('query', input.value); update(); list.el.scrollTop = 0; });
-  const form = h('form', { class: 'search', role: 'search', onsubmit: (e) => { e.preventDefault(); input.blur(); } }, icon('search'), input);
-  const off = [library.on('change', update), player.on('track', () => list.refresh())];
-  update();
-  return { el: page('Search', null, [form, list.el]), scroller: list.el, destroy() { off.forEach((f) => f()); list.destroy(); } };
 }

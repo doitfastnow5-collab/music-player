@@ -18,7 +18,7 @@ export class Sources {
       e.promise = Promise.resolve(this.#load(id)).then((blob) => {
         if (!blob) throw new Error('The audio of this song is missing from storage');
         if (this.#map.get(id) !== e) return null; // dropped while loading
-        return (e.url = URL.createObjectURL(blob));
+        return (e.url = typeof blob === 'string' ? blob : URL.createObjectURL(blob));
       }).catch((err) => {
         if (this.#map.get(id) === e) this.#map.delete(id);
         throw err;
@@ -31,7 +31,7 @@ export class Sources {
   drop(id) {
     const e = this.#map.get(id);
     this.#map.delete(id);
-    if (e?.url) setTimeout(() => URL.revokeObjectURL(e.url), 1000);
+    if (e?.url?.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(e.url), 1000);
   }
 
   retain(ids) {

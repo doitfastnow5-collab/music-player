@@ -20,15 +20,16 @@ export function cover(artId, { size = 'thumb', className = 'cover' } = {}) {
   return box;
 }
 
-export function trackRow(track, { onPlay, onMore, drag = false, playing = track.id === player.track?.id, cls = '' }) {
-  const sub = [track.artist || 'Unknown artist', track.album].filter(Boolean).join(' · ');
+export function trackRow(track, { onPlay, onMore, onLike = null, drag = false, playing = track.id === player.track?.id, cls = '' }) {
+  const sub = [track.artist || 'Unknown artist', track.album, track.remote && !track.size && library.isKept(track.id) ? 'Online' : ''].filter(Boolean).join(' · ');
   return h('div', { class: `track ${playing ? 'current' : ''} ${cls}` },
     h('button', { type: 'button', class: 'track-main', onclick: onPlay },
       cover(track.artId),
       h('span', { class: 'track-text' },
         h('span', { class: 'title', dir: 'auto' }, track.title),
         h('span', { class: 'sub', dir: 'auto' }, sub)),
-      h('span', { class: 'time' }, track.favorite ? icon('heartfull') : null, track.duration ? formatTime(track.duration) : '')),
+      h('span', { class: 'time' }, track.favorite && !onLike ? icon('heartfull') : null, track.duration ? formatTime(track.duration) : '')),
+    onLike ? iconButton(track.favorite ? 'heartfull' : 'heart', track.favorite ? 'Remove from favorites' : 'Add to favorites', onLike, { class: track.favorite ? 'icon-btn on' : 'icon-btn' }) : null,
     onMore ? iconButton('more', `More options for ${track.title}`, onMore) : null,
     drag ? h('span', { class: 'grip', 'data-drag': true, 'aria-hidden': 'true' }, icon('drag')) : null);
 }
@@ -73,15 +74,17 @@ export function playButtons(getIds) {
 export function trackMenu(track, { playlistId = null, queueIndex = null } = {}) {
   const t = library.get(track.id);
   if (!t) return undefined;
+  const kept = library.isKept(t.id);
   return actionSheet(t.title, [
     queueIndex === null && { label: 'Play next', icon: 'next', run: () => { player.playNext([t.id]); toast('Plays next'); } },
     queueIndex === null && { label: 'Add to queue', icon: 'queue', run: () => { player.addToQueue([t.id]); toast('Added to queue'); } },
     queueIndex !== null && { label: 'Remove from queue', icon: 'close', run: () => player.removeFromQueue(queueIndex) },
     { label: t.favorite ? 'Remove from favorites' : 'Add to favorites', icon: t.favorite ? 'heartfull' : 'heart', run: () => attempt(() => library.toggleFavorite(t.id)) },
     { label: 'Add to playlist', icon: 'plus', run: () => addToPlaylist([t.id]) },
+    !kept && { label: 'Add to library', icon: 'note', run: () => attempt(async () => { await library.keep([t.id]); toast('Added to library'); }) },
     playlistId && { label: 'Remove from this playlist', icon: 'close', run: () => attempt(() => library.removeFromPlaylist(playlistId, t.id)) },
-    { label: 'Edit details', icon: 'list', run: () => editTrack(t.id) },
-    { label: 'Delete from library', icon: 'close', danger: true, run: () => deleteTracks([t.id], `“${t.title}”`) },
+    kept && { label: 'Edit details', icon: 'list', run: () => editTrack(t.id) },
+    kept && { label: 'Delete from library', icon: 'close', danger: true, run: () => deleteTracks([t.id], `“${t.title}”`) },
   ]);
 }
 

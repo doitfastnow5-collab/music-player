@@ -188,3 +188,11 @@ dialog.full #toasts { inset: calc(60px + var(--top)) 0 auto; }
 .toast button { font-weight: 700; min-height: 32px; padding: 0 6px; text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media (max-height: 560px) { .np-modes { margin-top: -6px; } .np-controls .big { width: 58px; height: 58px; } }
+
+/* ---- Search and free music ---- */
+.list-head { height: 100%; display: flex; align-items: end; justify-content: space-between; gap: 12px; padding: 0 16px 8px; }
+.list-head h2 { font-size: 18px; }
+.track .icon-btn.on { color: var(--accent); }
+.embed { width: 100%; height: 340px; border: 0; border-radius: 10px; background: #fff; }
+.pick-songs { margin: 0; padding-inline-start: 28px; max-height: 34vh; overflow-y: auto; display: grid; gap: 6px; }
+a.btn { text-decoration: none; }

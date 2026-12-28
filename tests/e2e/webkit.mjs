@@ -105,7 +105,7 @@ console.log('viewport', JSON.stringify(await page(() => [innerWidth, innerHeight
 
 await test('starts with an empty library and no script errors', async () => {
   assert.equal((await st()).size, 0);
-  for (const [h, t] of [['library/songs', 'No music yet'], ['library/albums', 'No music yet'], ['library/artists', 'No music yet'], ['favorites', 'No favorites yet'], ['recent', 'Nothing played yet'], ['search', 'There is no music to search yet.'], ['playlists', 'You have no playlists yet.']]) {
+  for (const [h, t] of [['library/songs', 'No music yet'], ['library/albums', 'No music yet'], ['library/artists', 'No music yet'], ['favorites', 'No favorites yet'], ['recent', 'Nothing played yet'], ['playlists', 'You have no playlists yet.']]) {
     await page((_, x) => { location.hash = `#/${x}`; }, h); await until((_, x) => document.querySelector('.empty')?.textContent.includes(x), t, 2000, t); }
   assert.ok(await page(() => document.getElementById('mini').hidden)); await click('Settings', '#tabs'); await shot('settings'); await click('Library', '#tabs'); await shot('empty');
   assert.equal(await page(() => localStorage.getItem('player.errors')), null);
