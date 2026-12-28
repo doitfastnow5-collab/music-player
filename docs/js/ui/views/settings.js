@@ -92,6 +92,8 @@ export function settingsView() {
   const off = [library.on('change', update), library.on('playlists', update)];
   const again = () => { if (!document.hidden) update(); };
   document.addEventListener('visibilitychange', again);
+  // Fires when the first download for offline use is complete.
+  navigator.serviceWorker?.addEventListener('controllerchange', again);
   update();
-  return { el: page('Settings', null, body), scroller: body, destroy() { off.forEach((f) => f()); document.removeEventListener('visibilitychange', again); } };
+  return { el: page('Settings', null, body), scroller: body, destroy() { off.forEach((f) => f()); document.removeEventListener('visibilitychange', again); navigator.serviceWorker?.removeEventListener('controllerchange', again); } };
 }

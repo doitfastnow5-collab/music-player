@@ -41,6 +41,10 @@ await test('starts empty, with working empty states and no songs in the code', a
   assert.equal((await st()).size, 0); assert.ok(await page.locator('#mini').isHidden());
   assert.equal(await page.locator('.row-buttons:visible').count(), 0);
 });
+await test('settings show offline readiness on the very first visit', async () => {
+  const c2 = await (await chromium.launch()).newContext({ ...iphone }); const p2 = await c2.newPage(); await p2.goto(`${URL_}#/settings`);
+  await p2.locator('.info-row', { hasText: 'Works without internet' }).getByText('Yes').waitFor({ timeout: 8000 }); await c2.browser().close();
+});
 await test('import: songs, tags, artwork, bad files reported', async () => {
   await tab('Library');
   await pick(['Alpha.mp3', 'Bravo.mp3', 'fake.mp3', 'Charlie.mp3', 'empty.mp3', 'noise.m4a', 'Delta.mp3', 'long.flac', 'Some Artist - Untagged.wav', 'o.opus'], () => btn('Import music').last().click());
