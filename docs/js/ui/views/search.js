@@ -11,7 +11,7 @@ import { popularSongs, searchLive, searchSongs, startLive } from '../../online/c
 import { albums } from '../../online/picks.js';
 
 // Kept while the app is open, so coming back to the search shows the same results at once.
-let online = { query: null, songs: null, live: null };
+let online = { query: null, songs: null, live: null, order: [] };
 
 const head = (id, title, sub = '') => ({ id: `head:${id}`, kind: 'head', title, sub });
 
@@ -40,8 +40,8 @@ export function searchView() {
     const fresh = online.query === q;
     const found = (part) => (fresh && Array.isArray(online[part]) ? online[part].filter((t) => !shown.has(t.id)) : []);
     const rows = { mine, live: found('live'), songs: found('songs') };
-    const titles = { mine: 'Your library', live: q ? 'Songs, live' : 'Try these', songs: q ? 'More songs' : 'Popular now' };
-    for (const part of ['mine', 'live', 'songs']) {
+    const titles = { mine: 'Your library', live: q ? 'Live songs' : 'Try these', songs: q ? 'Songs' : 'Popular now' };
+    for (const part of ['mine', ...online.order]) {
       ids[part] = rows[part].map((t) => t.id);
       if (rows[part].length) items.push(head(part, titles[part]), ...rows[part].map((t) => ({ ...t, kind: part })));
     }
@@ -59,7 +59,7 @@ export function searchView() {
     if (online.query === q && Array.isArray(online.songs) && Array.isArray(online.live)) return;
     busy?.abort();
     const run = (busy = new AbortController());
-    online = { query: q, songs: null, live: null };
+    online = { query: q, songs: null, live: null, order: [] };
     const get = async (part, search) => {
       let result;
       try { result = await search(); } catch (err) {
@@ -70,6 +70,7 @@ export function searchView() {
       if (run.signal.aborted) return;
       if (Array.isArray(result)) library.visit(result);
       online[part] = result;
+      online.order.push(part); // later results go below, so no row moves under the finger
       draw();
     };
     get('live', () => (q ? searchLive(q, run.signal) : startLive(run.signal)));
@@ -83,7 +84,7 @@ export function searchView() {
   draw();
   return { el: page('Search', null, [form, list.el]), scroller: list.el, destroy() {
     busy?.abort();
-    if (online.live === null || online.songs === null) online = { query: null, songs: null, live: null };
+    if (online.live === null || online.songs === null) online = { query: null, songs: null, live: null, order: [] };
     off.forEach((f) => f());
     list.destroy();
   } };

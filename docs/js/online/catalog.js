@@ -90,7 +90,7 @@ export async function openShow(item, signal) {
   const artist = text(m.creator);
   const title = text(m.title);
   const tracks = use.map((f, i) => song('archive', `${item}/${f.name}`, {
-    title: (text(f.title) || f.name.replace(/^.*\//, '').replace(/\.mp3$/i, '')).replace(/[\s>-]+$/, ''), artist: text(f.creator || f.artist) || artist, album: title, albumArtist: artist,
+    title: (text(f.title) || f.name.replace(/^.*\//, '').replace(/\.mp3$/i, '')).replace(/[\s>*#^%$@~+-]+$/, ''), artist: text(f.creator || f.artist) || artist, album: title, albumArtist: artist,
     trackNo: parseInt(f.track, 10) || i + 1, duration: seconds(f.length), year: text(m.year || m.date).slice(0, 4), artId: artOf(item),
   })).sort((a, b) => a.trackNo - b.trackNo);
   return { title, artist, tracks, art: artOf(item) };
