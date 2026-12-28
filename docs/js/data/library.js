@@ -1,6 +1,6 @@
 import { Emitter, reportError } from '../core/events.js';
 import { collator, normalize, uid } from '../core/util.js';
-import { canSave, fetchSong } from '../online/catalog.js';
+import { canSave, fetchSong, streamURL } from '../online/catalog.js';
 
 const ART_CACHE = 240;
 
@@ -92,6 +92,11 @@ export class Library extends Emitter {
     if (!rec) return this.#online(id);
     return rec.blob ?? new Blob([rec.buffer], { type: rec.type });
   }
+
+  /** The address of an online song that is not on the phone: it starts at once, while the rest still loads. */
+  streamOf(id) { const t = this.get(id); return t?.remote && !t.size ? streamURL(t.remote) : null; }
+  /** True for a song in the library that still has to be saved on the phone. */
+  needsSaving(id) { const t = this.#tracks.get(id); return !!t && !t.size && canSave(t.remote); }
 
   /** Gets an online song. If it is in the library and its source allows it, it is also saved. */
   async #online(id) {

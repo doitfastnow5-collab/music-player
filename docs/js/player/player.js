@@ -1,11 +1,12 @@
 import { Emitter, reportError } from '../core/events.js';
 import { debounce, isIOS } from '../core/util.js';
+import { mix, similarOnline, similarOwn } from '../online/similar.js';
 import { MediaControls } from './mediasession.js';
 import { Queue } from './queue.js';
 import { Sources } from './sources.js';
 
 const POSITION_KEY = 'player.position';
-const RESTART_AFTER = 3; // "previous" restarts the song when it is further in than this
+const PAST = 30; // heard songs that "previous" can still go back to
 
 /**
  * Connects queue, storage and audio engine. Events:
@@ -42,7 +43,7 @@ export class Player extends Emitter {
       this.emit('state');
       if (!engine.playing) this.#persistPosition();
     });
-    engine.on('playing', () => { this.#failures = 0; this.emit('started'); });
+    engine.on('playing', () => { this.#failures = 0; this.emit('started'); this.#keepGoing(); });
     engine.on('time', () => { if (!this.#loading) this.#onTime(); });
     engine.on('duration', (d) => {
       if (this.#loading) return;
@@ -110,7 +111,18 @@ export class Player extends Emitter {
       this.queue.shuffle = shuffle;
       this.emit('modes');
     }
+    this.queue.radio = false;
     this.queue.set(ids, start);
+    this.#queueChanged();
+    this.#start(true);
+  }
+
+  /** Plays one song, followed by similar songs. The songs heard before it stay reachable with "previous". */
+  playSong(id) {
+    const past = this.queue.items.slice(0, this.queue.index + 1).map((e) => e.trackId).filter((x) => x !== id).slice(-PAST);
+    if (this.queue.shuffle) { this.queue.shuffle = false; this.emit('modes'); }
+    this.queue.radio = true;
+    this.queue.set([...past, id], past.length);
     this.#queueChanged();
     this.#start(true);
   }
@@ -139,11 +151,47 @@ export class Player extends Emitter {
     this.#engine.pause();
   }
 
-  next() { this.#skip(this.queue.nextIndex()); }
+  next() {
+    // A list of one song has no next song of its own either.
+    if (this.queue.length === 1 && !this.checking) this.queue.radio = true;
+    const index = this.queue.nextIndex();
+    if (index >= 0) { this.#skip(index); return; }
+    const from = this.queue.current;
+    if (!from) return;
+    this.emit('notice', { text: 'Finding a similar song…' });
+    this.#findSimilar().then(() => {
+      if (this.queue.current !== from) return; // something else was chosen meanwhile
+      const i = this.queue.nextIndex();
+      if (i >= 0) this.#skip(i); else this.emit('notice', { text: 'No similar song was found. Check the internet connection.', error: true });
+    });
+  }
 
   previous() {
-    if (this.position > RESTART_AFTER) this.seek(0);
-    else this.#skip(this.queue.prevIndex());
+    const index = this.queue.prevIndex();
+    if (index === this.queue.index) this.seek(0); else this.#skip(index);
+  }
+
+  /** Looks for more songs in time, so the next one is ready before this one ends. */
+  #keepGoing() { if (this.queue.radio && this.queue.upcoming < 3 && !this.checking) this.#findSimilar(); }
+
+  #finding = null;
+  #findSimilar() {
+    const seed = this.track;
+    if (!seed) return Promise.resolve();
+    if (this.#finding?.id === seed.id) return this.#finding.done;
+    const finding = { id: seed.id, done: null };
+    finding.done = (async () => {
+      const online = await similarOnline(seed).catch((err) => { reportError(err, 'similar'); return []; });
+      if (this.#finding !== finding || !this.queue.radio || this.checking) return;
+      const heard = this.queue.items.map((e) => this.#resolve(e.trackId)).filter(Boolean);
+      const songs = mix(similarOwn(seed, this.library.all()).slice(0, 4), online, heard);
+      if (!songs.length) return;
+      this.library.visit(songs);
+      this.queue.append(songs.map((t) => t.id));
+      this.#queueChanged();
+    })().finally(() => { if (this.#finding === finding) this.#finding = null; });
+    this.#finding = finding;
+    return finding.done;
   }
 
   #skip(index) {
@@ -201,7 +249,8 @@ export class Player extends Emitter {
     if (!id) return this.#stopAll();
     this.#applyMode();
 
-    const url = this.#sources.peek(id);
+    // An online song that is not here yet is played while it loads, so a tap is answered at once.
+    const url = this.#sources.peek(id) ?? (this.#retried === id || this.#guests.has(id) ? null : this.library.streamOf(id));
     if (url) {
       this.#loading = false;
       this.#wantPlay = false;
@@ -256,7 +305,8 @@ export class Player extends Emitter {
     const q = this.queue;
     const ids = [...new Set([q.index, q.autoIndex(), q.nextIndex(), q.prevIndex()].map((i) => q.idAt(i)).filter(Boolean))];
     this.#sources.retain(ids);
-    for (const id of ids) this.#sources.ensure(id).catch((err) => reportError(err, 'prepare'));
+    const streaming = !this.#sources.peek(q.currentId) && this.library.streamOf(q.currentId) && !this.library.needsSaving(q.currentId);
+    for (const id of ids) if (!streaming || id !== q.currentId) this.#sources.ensure(id).catch((err) => reportError(err, 'prepare'));
     this.#media.prepare(ids.map((id) => this.#resolve(id)));
   }
 
@@ -367,6 +417,7 @@ export class Player extends Emitter {
     this.#saved = { queue: this.queue.serialize(), at: this.position };
     for (const g of guests) this.#guests.set(g.track.id, g);
     this.queue.setShuffle(false);
+    this.queue.radio = false;
     this.queue.repeat = 'off';
     this.emit('modes');
     this.playTracks(guests.map((g) => g.track.id));

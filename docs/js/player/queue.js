@@ -12,6 +12,7 @@ export class Queue {
     this.index = -1;
     this.repeat = 'off'; // off | all | one
     this.shuffle = false;
+    this.radio = false; // similar songs are added as it goes, instead of starting over
   }
 
   get length() { return this.items.length; }
@@ -26,9 +27,17 @@ export class Queue {
     if (this.shuffle) this.#applyShuffle();
   }
 
-  /* Where "next" leads. Manual skips never run out: they wrap around at both ends. */
-  nextIndex() { return this.length ? (this.index + 1) % this.length : -1; }
-  prevIndex() { return this.length ? (this.index - 1 + this.length) % this.length : -1; }
+  /* Where a skip leads. In a list, skips wrap around at both ends. With similar songs there is
+     nothing after the last one yet (-1), and nothing before the first. */
+  nextIndex() {
+    if (this.radio && this.index + 1 >= this.length) return -1;
+    return this.length ? (this.index + 1) % this.length : -1;
+  }
+  prevIndex() {
+    if (this.radio && this.index === 0) return 0;
+    return this.length ? (this.index - 1 + this.length) % this.length : -1;
+  }
+  get upcoming() { return this.length - this.index - 1; }
   /** What follows when a song finishes by itself; -1 means playback stops. */
   autoIndex() {
     if (!this.length) return -1;
@@ -111,7 +120,7 @@ export class Queue {
   serialize() {
     const order = new Map(this.items.map((e, i) => [e, i]));
     return {
-      ids: this.items.map((e) => e.trackId), index: this.index, repeat: this.repeat, shuffle: this.shuffle,
+      ids: this.items.map((e) => e.trackId), index: this.index, repeat: this.repeat, shuffle: this.shuffle, radio: this.radio,
       original: this.original?.map((e) => order.get(e)) ?? null,
     };
   }
@@ -123,6 +132,7 @@ export class Queue {
     this.index = Number.isInteger(data.index) && this.items[data.index] ? data.index : (this.items.length ? 0 : -1);
     this.repeat = ['off', 'all', 'one'].includes(data.repeat) ? data.repeat : 'off';
     this.shuffle = !!data.shuffle;
+    this.radio = !!data.radio;
     const o = data.original;
     this.original = this.shuffle && Array.isArray(o) && o.length === this.length && new Set(o).size === o.length && o.every((i) => this.items[i])
       ? o.map((i) => this.items[i]) : (this.shuffle && this.length ? [...this.items] : null);

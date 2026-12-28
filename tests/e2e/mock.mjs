@@ -9,6 +9,7 @@ export async function mockMusic(ctx) {
     const u = r.request().url();
     if (/audius\.co\/v1\/tracks\/search/.test(u)) return r.fulfill({ headers: cors, json: { data: /sun/.test(u) ? [song(1), song(2), { ...song(3), is_stream_gated: true }, { ...song(4), license: 'All rights reserved' }] : [] } });
     if (/audius\.co\/v1\/tracks\/s(\d)\/stream/.test(u)) return r.fulfill(mp3(/s1/.test(u) ? 'Alpha.mp3' : 'Bravo.mp3'));
+    if (/trending\?genre/.test(u)) return r.fulfill({ headers: cors, json: { data: [6, 7, 8].map((i) => ({ ...song(i), title: `Similar ${i}`, genre: 'Rock' })) } });
     if (/tracks\/trending/.test(u)) return r.fulfill({ headers: cors, json: { data: [{ ...song(5), title: 'Hit Song' }] } });
     if (/advancedsearch/.test(u)) return r.fulfill({ headers: cors, json: { response: { docs: /sun/.test(u) ? [{ identifier: 'sun1', title: 'Sun Live', creator: 'Sun Band' }] : [] } } });
     if (/metadata\//.test(u)) return r.fulfill({ headers: cors, json: { metadata: { title: 'Sun Live', creator: 'Sun Band', collection: ['etree'] }, files: [{ name: 'a 1.mp3', format: 'VBR MP3', title: 'Opening >', track: '1', length: '1:04' }, { name: 'b.mp3', format: 'VBR MP3', title: 'Closing', track: '2', length: '64.0' }, { name: 'c.mp3', format: 'VBR MP3', title: 'Tuning', track: '3', length: '90' }, { name: 'a.flac', format: 'Flac' }] } });

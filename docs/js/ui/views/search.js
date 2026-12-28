@@ -17,7 +17,6 @@ const head = (id, title, sub = '') => ({ id: `head:${id}`, kind: 'head', title, 
 
 /** One search field for the library and free music online. Every row is a song: a tap plays it. */
 export function searchView() {
-  let ids = { mine: [], songs: [], live: [] };
   let busy = null;
   const input = h('input', { type: 'search', placeholder: 'Song or artist', 'aria-label': 'Search music', dir: 'auto',
     autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', value: prefs.get('query', '') });
@@ -26,7 +25,7 @@ export function searchView() {
     if (row.kind === 'note') return h('p', { class: 'list-note' }, row.title);
     const t = library.get(row.id) ?? row;
     return trackRow(t, {
-      onPlay: () => { input.blur(); if (t.id === player.track?.id) player.toggle(); else player.playTracks(ids[row.kind], ids[row.kind].indexOf(t.id)); },
+      onPlay: () => { input.blur(); if (t.id === player.track?.id) player.toggle(); else player.playSong(t.id); },
       onLike: () => attempt(() => library.toggleFavorite(t.id)),
       onMore: () => trackMenu(t),
     });
@@ -42,7 +41,6 @@ export function searchView() {
     const rows = { mine, live: found('live'), songs: found('songs') };
     const titles = { mine: 'Your library', live: q ? 'Live songs' : 'Try these', songs: q ? 'Songs' : 'Popular now' };
     for (const part of ['mine', ...online.order]) {
-      ids[part] = rows[part].map((t) => t.id);
       if (rows[part].length) items.push(head(part, titles[part]), ...rows[part].map((t) => ({ ...t, kind: part })));
     }
     const waiting = !fresh || online.live === null || online.songs === null;

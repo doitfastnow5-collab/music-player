@@ -70,3 +70,8 @@ test('random operations never lose the current song', () => {
     }
   }
 });
+test('similar songs: no wrapping, and the mode is remembered', () => {
+  const q = make('abc', 2); q.radio = true;
+  assert.equal(q.nextIndex(), -1); assert.equal(q.upcoming, 0); q.index = 0; assert.equal(q.prevIndex(), 0);
+  const r = new Queue(); r.restore(q.serialize()); assert.equal(r.radio, true);
+});

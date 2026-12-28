@@ -77,6 +77,24 @@ await test('online search: play, like, playlist, save a song, free albums', asyn
   await p2.goto(`${URL_}#/free`); await p2.locator('.track', { hasText: 'הדג נחש' }).locator('button').click(); await p2.locator('iframe.embed').waitFor();
   assert.deepEqual(errs, []); await b2.close();
 });
+await test('a song from the search: starts at once, next is similar, previous goes back, add to playlist', async () => {
+  const b2 = await chromium.launch({ args: ['--autoplay-policy=user-gesture-required'] }); const c2 = await b2.newContext({ ...iphone, serviceWorkers: 'block' }); await mockMusic(c2); const p2 = await c2.newPage(); const errs = []; p2.on('pageerror', (e) => errs.push(e.message));
+  const now = () => p2.evaluate(async () => { const { player: p } = await import('./js/app.js'); const a = document.querySelector('audio'); return { title: p.track?.title, i: p.queue.index, n: p.queue.length, up: p.queue.upcoming, playing: !a.paused && a.currentTime > 0.2, src: a.src.slice(0, 5) }; });
+  const wait = async (f, what) => { let s; for (let k = 0; k < 150; k++) { s = await now(); if (f(s)) return s; await p2.waitForTimeout(60); } throw new Error(`${what} ${JSON.stringify(s)}`); };
+  const T = (x) => p2.locator('#view .track', { has: p2.locator('.title', { hasText: new RegExp(`^${x}$`) }) }).first(); const M = (n) => p2.locator('#mini').getByRole('button', { name: n, exact: true });
+  await p2.goto(`${URL_}#/search`); await p2.getByRole('searchbox').fill('sun'); await T('Sun Song 1').waitFor(); await T('Sun Song 1').locator('.track-main').click();
+  let s = await wait((x) => x.playing, 'plays'); assert.equal(s.src, 'https'); s = await wait((x) => x.up > 0, 'similar songs'); 
+  await M('Next song').click(); const second = await wait((x) => x.playing && x.i === 1, 'next'); assert.notEqual(second.title, 'Sun Song 1');
+  await M('Previous song').click(); await wait((x) => x.playing && x.title === 'Sun Song 1', 'previous');
+  await T('Closing').locator('.track-main').click(); s = await wait((x) => x.playing && x.title === 'Closing', 'second tap'); assert.equal(s.i, 1);
+  await M('Previous song').click(); await wait((x) => x.playing && x.title === 'Sun Song 1', 'the song heard before');
+  await M('Next song').click(); await wait((x) => x.playing && x.i === 1, 'forward'); await wait((x) => x.up > 0, 'more');
+  await p2.evaluate(async () => { const { player: p } = await import('./js/app.js'); p.seek(p.duration - 1); }); await wait((x) => x.playing && x.i === 2, 'moves on by itself');
+  await p2.locator('.mini-main').click(); await p2.waitForTimeout(400); await p2.screenshot({ path: '/tmp/s-np-new.png' });
+  await p2.getByRole('button', { name: 'Add to playlist', exact: true }).click(); await p2.getByRole('button', { name: 'New playlist', exact: true }).click(); await p2.getByRole('textbox', { name: 'Playlist name' }).fill('Mix'); await p2.getByRole('button', { name: 'Create', exact: true }).click();
+  await p2.waitForFunction(async () => (await import('./js/app.js')).library.playlists()[0]?.trackIds.length === 1); await p2.evaluate(async () => { const { player: p, library: l } = await import('./js/app.js'); p.playTracks(l.playlists()[0].trackIds); });
+  assert.deepEqual(errs, []); await b2.close();
+});
 await test('import: a ZIP album goes in directly; a ZIP without songs and a cut-off ZIP are reported', async () => {
   const c2 = await (await chromium.launch()).newContext({ ...iphone }); const p2 = await c2.newPage(); const errs = []; p2.on('pageerror', (e) => errs.push(e.message)); await p2.goto(URL_);
   const [fc] = await Promise.all([p2.waitForEvent('filechooser'), p2.getByRole('button', { name: 'Import music', exact: true }).last().click()]);
@@ -120,7 +138,7 @@ await test('rapid skipping while playing ends on the right song', async () => {
   const real = await page.evaluate(async () => { const { player } = await import('./js/app.js'); return [document.querySelector('audio').duration, player.track.duration]; });
   assert.ok(Math.abs(real[0] - real[1]) < 0.2, String(real));
 });
-await test('seeking: tap, drag, 10 second buttons, previous restarts', async () => {
+await test('seeking: tap, drag, 10 second buttons, previous goes back', async () => {
   await page.evaluate(async () => { const { player, library } = await import('./js/app.js'); const l = library.sorted(); player.playTracks(l.map((x) => x.id), l.findIndex((x) => x.duration > 35)); });
   await until((x) => x.t > 0.2 && x.dur > 39, 'long song');
   const b = await np().locator('.bar').boundingBox(); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
@@ -130,7 +148,7 @@ await test('seeking: tap, drag, 10 second buttons, previous restarts', async () 
   await page.mouse.move(b.x + b.width / 2, b.y + 20); await page.mouse.down(); await page.mouse.move(b.x + b.width * 0.25, b.y + 20, { steps: 5 });
   assert.match(await np().locator('.np-times span').first().textContent(), /0:(09|10)/); assert.ok((await st()).t > 19);
   await page.mouse.up(); await until((x) => x.t > 9 && x.t < 13, 'drag seek');
-  const title = (await st()).title; await btn('Previous song', np()).click(); s = await until((x) => x.t < 1.5, 'restart'); assert.equal(s.title, title);
+  const { idx, len } = await st(); await btn('Previous song', np()).click(); s = await until((x) => x.idx !== idx && x.t < 2, 'back'); assert.equal(s.idx, (idx - 1 + len) % len);
 });
 await test('rapid seeks do not count as the end of the song', async () => {
   const title = (await st()).title;
@@ -143,7 +161,7 @@ await test('repeat one, repeat all, and stopping at the end', async () => {
   await setup('all'); await until((x) => x.title === 'Alpha' && x.t > 0.2, 'wraps to first', 7000);
   await setup('off'); await until((x) => x.title === 'Bravo' && x.t > 0.1, 'p'); s = await until((x) => !x.playing, 'stops', 6000); assert.equal(s.title, 'Bravo'); assert.ok(s.pos < 0.2);
   await btn('Play', np()).click(); await until((x) => x.t > 0.2 && x.playing, 'plays again');
-  const r = np().locator('.np-modes button').nth(1); for (const l of ['Repeating all songs', 'Repeating this song', 'Repeat is off']) { await r.click(); assert.equal(await r.getAttribute('aria-label'), l); }
+  const r = np().locator('.np-modes button').last(); for (const l of ['Repeating all songs', 'Repeating this song', 'Repeat is off']) { await r.click(); assert.equal(await r.getAttribute('aria-label'), l); }
 });
 await test('shuffle on and off keeps the song playing', async () => {
   await page.evaluate(async () => { const { player, library } = await import('./js/app.js'); const l = library.sorted(); player.playTracks(l.map((x) => x.id), l.findIndex((x) => x.duration > 35)); });

@@ -1,4 +1,4 @@
-import { normalize } from '../core/util.js';
+import { normalize, shuffled } from '../core/util.js';
 
 /**
  * Free music on the internet, from two open sources:
@@ -9,6 +9,7 @@ import { normalize } from '../core/util.js';
  */
 const AUDIUS = 'https://api.audius.co/v1';
 const ARCHIVE = 'https://archive.org';
+const SOUNDBOARD = /soundboard|\bsbd\b|matrix|multi-?track/i; // recorded from the mixing desk: much clearer than from the audience
 const APP = 'app_name=private-player';
 const LONGEST = 25 * 60; // longer uploads are mixes and podcasts, not songs
 
@@ -45,13 +46,55 @@ export async function searchLive(query, signal) {
   if (!words.length) return [];
   const each = words.map((w) => `(title:"${w}" OR creator:"${w}")`).join(' AND ');
   const q = `(collection:etree OR (collection:netlabels AND licenseurl:*)) AND NOT collection:stream_only AND NOT mediatype:collection AND ((${each}) OR description:"${words.join(' ')}")`;
-  const { response } = await json(`${ARCHIVE}/advancedsearch.php?q=${encodeURIComponent(q)}&fl%5B%5D=identifier&sort%5B%5D=${encodeURIComponent('downloads desc')}&rows=6&output=json`, signal);
-  const shows = await Promise.allSettled((response?.docs ?? []).map((d) => openShow(d.identifier, signal)));
+  const found = await findShows(q, 18, signal);
+  const best = [...found.filter((d) => SOUNDBOARD.test(d.source)), ...found.filter((d) => !SOUNDBOARD.test(d.source))].slice(0, 7);
+  const shows = await Promise.allSettled(best.map((d) => openShow(d.id, signal)));
   if (shows.length && shows.every((r) => r.status === 'rejected')) throw shows[0].reason;
   const want = normalize(query).split(' ').filter(Boolean);
   const has = (text) => { const key = normalize(text); return want.every((w) => key.includes(w)); };
   const all = shows.flatMap((r) => (r.status === 'fulfilled' ? r.value.tracks : [])).filter((t) => has(`${t.title} ${t.artist}`));
   return once([...all.filter((t) => has(t.title)), ...all.filter((t) => !has(t.title))]).slice(0, 40);
+}
+
+/** Recordings that match, the most popular first. */
+async function findShows(q, rows, signal) {
+  const fields = ['identifier', 'creator', 'source'].map((f) => `&fl%5B%5D=${f}`).join('');
+  const { response } = await json(`${ARCHIVE}/advancedsearch.php?q=${encodeURIComponent(q)}${fields}&sort%5B%5D=${encodeURIComponent('downloads desc')}&rows=${rows}&output=json`, signal);
+  return (response?.docs ?? []).map((d) => ({ id: d.identifier, artist: text(d.creator), source: `${text(d.source)} ${d.identifier}` }));
+}
+
+/** Clear live recordings of some of these bands, one song of each band in turn. */
+export async function liveBy(bands, signal) {
+  if (!bands.length) return [];
+  // Several are asked at once and the first answers are used, so there is something to play soon.
+  const songs = await firstOf(3, shuffled(bands).slice(0, 6).map(async (band) => {
+    const shows = await findShows(`collection:etree AND NOT collection:stream_only AND NOT mediatype:collection AND creator:"${band}" AND source:(soundboard OR sbd OR matrix OR multitrack)`, 12, signal);
+    if (!shows.length) return [];
+    const { tracks } = await openShow(shuffled(shows)[0].id, signal);
+    return shuffled(once(tracks).filter((t) => t.duration > 100 && t.duration < 540 && !/\b(jam|drums|space|medley|interview|solo|disc)\b/i.test(t.title))).slice(0, 3);
+  }));
+  return [0, 1, 2].flatMap((i) => songs.map((s) => s[i])).filter(Boolean);
+}
+
+/** The first `count` answers that hold songs, or fewer when there are no more. */
+const firstOf = (count, asked) => new Promise((resolve, reject) => {
+  const got = [];
+  let left = asked.length;
+  let failed = 0;
+  const done = (songs) => {
+    if (songs?.length) got.push(songs);
+    if (--left && got.length < count) return;
+    if (failed === asked.length) reject(new Error('The music service did not answer.')); else resolve([...got]);
+  };
+  for (const p of asked) p.then(done, () => { failed++; done(); });
+});
+
+/** Popular songs of these genres, in changing order. */
+export async function songsOf(genres, signal) {
+  const lists = await Promise.allSettled(genres.flatMap((g) => ['month', 'allTime'].map((time) => json(`${AUDIUS}/tracks/trending?genre=${encodeURIComponent(g)}&time=${time}&limit=100&${APP}`, signal))));
+  if (lists.every((r) => r.status === 'rejected')) throw lists[0].reason;
+  const all = lists.flatMap((r) => (r.status === 'fulfilled' ? r.value.data ?? [] : [])).filter((t) => playable(t) && t.duration < 480);
+  return shuffled([...new Map(all.map((t) => [t.id, t])).values()]).slice(0, 15).map(fromAudius);
 }
 
 /** Leaves out tuning and applause, and keeps one version of every song. */
@@ -84,17 +127,24 @@ export async function openShow(item, signal) {
   const { metadata: m, files } = await json(`${ARCHIVE}/metadata/${encodeURIComponent(item)}`, signal);
   if (!m) throw new Error('This recording is no longer available.');
   if ([].concat(m.collection ?? []).includes('stream_only')) throw new Error('The band allows this recording on its own site only.');
-  const mp3 = (files ?? []).filter((f) => /\.mp3$/i.test(f.name) && !f.private);
+  const mp3 = (files ?? []).filter((f) => /\.mp3$/i.test(f.name) && !f.private && !/64Kbps/i.test(f.format ?? ''));
   const best = mp3.filter((f) => /VBR MP3/i.test(f.format ?? ''));
   const use = best.length ? best : mp3.filter((f) => f.source === 'original').length ? mp3.filter((f) => f.source === 'original') : mp3;
   const artist = text(m.creator);
   const title = text(m.title);
   const tracks = use.map((f, i) => song('archive', `${item}/${f.name}`, {
-    title: (text(f.title) || f.name.replace(/^.*\//, '').replace(/\.mp3$/i, '')).replace(/[\s>*#^%$@~+-]+$/, ''), artist: text(f.creator || f.artist) || artist, album: title, albumArtist: artist,
-    trackNo: parseInt(f.track, 10) || i + 1, duration: seconds(f.length), year: text(m.year || m.date).slice(0, 4), artId: artOf(item),
+    title: cleanTitle(text(f.title) || f.name.replace(/^.*\//, '').replace(/\.mp3$/i, ''), parseInt(f.track, 10)), artist: text(f.creator || f.artist) || artist, album: title, albumArtist: artist,
+    trackNo: parseInt(f.track, 10) || i + 1, duration: seconds(f.length), year: text(m.year || m.date).slice(0, 4), genre: styleWords(m.subject), artId: artOf(item),
   })).sort((a, b) => a.trackNo - b.trackNo);
   return { title, artist, tracks, art: artOf(item) };
 }
+
+/** Removes what tapers write around a title: "16 Song >", "E: Song #". */
+const cleanTitle = (title, no) => title.replace(/^(\d{1,2})[\s.)-]+(?=\S)/, (all, n) => (Number(n) === no || n[0] === '0' ? '' : all))
+  .replace(/^(E\d?|encore)\s*[:.]\s*/i, '').replace(/[\s>*#^%$@~+,"-]+$/, '') || title;
+
+/** Only the part of the free-form tags that names a style. */
+const styleWords = (subject) => [...new Set(text(subject).match(/bluegrass|country|americana|reggae|funk|soul|blues|hip.?hop|electronic|jazz|acoustic|folk|indie|punk|metal|rock/gi) ?? [])].slice(0, 2).join(', ');
 
 /** "3:45" or "225.1" */
 const seconds = (v) => String(v ?? '').split(':').reduce((sum, part) => sum * 60 + (parseFloat(part) || 0), 0);

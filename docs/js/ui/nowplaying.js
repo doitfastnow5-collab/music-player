@@ -1,6 +1,6 @@
-import { h, iconButton, setIcon } from './dom.js';
+import { h, icon, iconButton, setIcon } from './dom.js';
 import { attempt, confirmSheet, openDialog, toast } from './overlay.js';
-import { cover, trackMenu, trackRow } from './tracks.js';
+import { addToPlaylist, cover, trackMenu, trackRow } from './tracks.js';
 import { progressBar } from './slider.js';
 import { VirtualList } from './virtuallist.js';
 import { library, player } from '../app.js';
@@ -18,7 +18,7 @@ export function mountMini(host) {
   const play = iconButton('play', 'Play', () => player.toggle());
   host.append(h('div', { class: 'mini-line' }, line),
     h('button', { type: 'button', class: 'mini-main', 'aria-label': 'Open player', onclick: openNowPlaying }, art, h('span', { class: 'track-text' }, title, sub)),
-    play, iconButton('next', 'Next song', () => player.next()));
+    iconButton('prev', 'Previous song', () => player.previous()), play, iconButton('next', 'Next song', () => player.next()));
   let shownArt;
   const track = () => {
     const t = player.track;
@@ -58,6 +58,7 @@ export function openNowPlaying() {
   const shuffle = iconButton('shuffle', 'Shuffle', () => player.setShuffle(!player.queue.shuffle));
   const repeat = iconButton('repeat', 'Repeat', () => player.cycleRepeat());
   const play = iconButton('play', 'Play', () => player.toggle(), { class: 'icon-btn big' });
+  const add = h('button', { type: 'button', class: 'btn np-add', onclick: () => addToPlaylist([player.track.id]) }, icon('plus'), 'Add to playlist');
   const queueBtn = iconButton('queue', 'Show queue', () => showQueue(!panel.classList.contains('show-queue')));
 
   /* queue */
@@ -86,7 +87,7 @@ export function openNowPlaying() {
       iconButton('rewind', 'Back 10 seconds', () => player.seekBy(-10), { class: 'icon-btn mid' }), play,
       iconButton('forward', 'Forward 10 seconds', () => player.seekBy(10), { class: 'icon-btn mid' }),
       iconButton('next', 'Next song', () => player.next())),
-    h('div', { class: 'np-modes' }, shuffle, repeat));
+    h('div', { class: 'np-modes' }, shuffle, add, repeat));
   const { close, closed } = openDialog([panel], { className: 'full', label: 'Now playing', dismissable: false });
   open = { close };
 
@@ -115,7 +116,7 @@ export function openNowPlaying() {
     title.textContent = t.title;
     sub.textContent = [t.artist || 'Unknown artist', t.album].filter(Boolean).join(' · ');
     if (shownArt !== `${t.id}${t.artId}`) { shownArt = `${t.id}${t.artId}`; art.replaceChildren(cover(t.artId, { size: 'full', className: 'cover large' })); }
-    fav.hidden = more.hidden = !library.has(t.id);
+    fav.hidden = more.hidden = add.hidden = !library.has(t.id);
     setIcon(fav, t.favorite ? 'heartfull' : 'heart', t.favorite ? 'Remove from favorites' : 'Add to favorites');
     fav.classList.toggle('on', !!t.favorite);
     time();
