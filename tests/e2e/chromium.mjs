@@ -60,6 +60,17 @@ await test('import: songs, tags, artwork, bad files reported', async () => {
   await page.locator('.track img').first().waitFor();
   await page.screenshot({ path: '/tmp/s-library.png' });
 });
+await test('import: a ZIP album goes in directly; a ZIP without songs and a cut-off ZIP are reported', async () => {
+  const c2 = await (await chromium.launch()).newContext({ ...iphone }); const p2 = await c2.newPage(); const errs = []; p2.on('pageerror', (e) => errs.push(e.message)); await p2.goto(URL_);
+  const [fc] = await Promise.all([p2.waitForEvent('filechooser'), p2.getByRole('button', { name: 'Import music', exact: true }).last().click()]);
+  await fc.setFiles(['photos.zip', 'album.zip', 'broken.zip'].map((f) => FX + f));
+  await p2.getByText('3 songs added.').waitFor({ timeout: 20000 }); assert.equal(await p2.locator('.failures li').count(), 2);
+  await p2.getByText('There are no songs in this ZIP file.').waitFor({ timeout: 500 }); await p2.getByText('The ZIP file is damaged').waitFor({ timeout: 500 });
+  await p2.screenshot({ path: '/tmp/s-zip.png' }); await p2.getByRole('button', { name: 'Done', exact: true }).click();
+  await p2.locator('#view .track', { hasText: 'Alpha' }).locator('.track-main').click();
+  await p2.waitForFunction(() => { const a = document.querySelector('audio'); return !a.paused && a.currentTime > 0.3; }, null, { timeout: 8000 });
+  assert.equal(await p2.locator('#view .track').count(), 3); assert.deepEqual(errs, []); await c2.browser().close();
+});
 await test('import: duplicates are recognised', async () => {
   await pick(['Alpha.mp3', 'Bravo.mp3'], () => btn('Import music').click());
   await page.getByText('2 songs already in your library.').waitFor(); await btn('Done').click(); assert.equal((await st()).size, 7);

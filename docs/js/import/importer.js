@@ -2,8 +2,9 @@ import { Emitter, reportError } from '../core/events.js';
 import { uid } from '../core/util.js';
 import { fromFileName, MIME, readMetadata } from './metadata.js';
 import { makeArtwork } from './artwork.js';
+import { isZip, songsInZip } from './zip.js';
 
-export const ACCEPT = 'audio/*,.mp3,.m4a,.m4b,.aac,.flac,.wav,.aif,.aiff,.caf,.ogg,.oga,.opus,.mp4';
+export const ACCEPT = 'audio/*,.mp3,.m4a,.m4b,.aac,.flac,.wav,.aif,.aiff,.caf,.ogg,.oga,.opus,.mp4,.zip,application/zip';
 const PROBE_MS = 8000;
 const SPARE = 20 * 1024 * 1024;
 
@@ -30,15 +31,17 @@ export class Importer extends Emitter {
     const wake = await keepAwake();
     navigator.storage?.persist?.().catch(() => {});
     try {
-      for (const file of files) {
+      const items = await this.#expand(files, result);
+      for (const item of items) {
         if (this.#cancelled) { result.cancelled = true; break; }
-        this.emit('progress', { ...result, current: file.name });
+        this.emit('progress', { ...result, current: item.name });
         try {
+          const file = await item.open();
           const { track, duplicate } = await this.#importOne(file);
-          if (duplicate) result.duplicates.push(file.name); else result.added.push(track.id);
+          if (duplicate) result.duplicates.push(item.name); else result.added.push(track.id);
         } catch (err) {
-          reportError(err, `import:${file.type || 'unknown type'}`);
-          result.failed.push({ name: file.name, reason: explain(err) });
+          reportError(err, `import:${item.type || 'unknown type'}`);
+          result.failed.push({ name: item.name, reason: explain(err) });
           if (err?.name === 'QuotaExceededError') { result.full = true; result.done++; break; }
         }
         result.done++;
@@ -47,6 +50,24 @@ export class Importer extends Emitter {
     this.emit('progress', { ...result, current: null });
     this.emit('finish', result);
     return result;
+  }
+
+  /** Replaces every ZIP by the songs inside it. A ZIP that cannot be read counts as one failed file. */
+  async #expand(files, result) {
+    const items = [];
+    for (const file of files) {
+      if (this.#cancelled || !isZip(file)) { items.push({ name: file.name, type: file.type, open: () => file }); continue; }
+      this.emit('progress', { ...result, current: file.name });
+      try {
+        const songs = await songsInZip(file);
+        if (!songs.length) throw new ImportError('There are no songs in this ZIP file.');
+        items.push(...songs.map((s) => ({ name: s.name, type: 'zip', open: s.open })));
+      } catch (err) {
+        items.push({ name: file.name, type: 'zip', open: () => { throw err; } });
+      }
+    }
+    result.total = items.length;
+    return items;
   }
 
   async #importOne(file) {

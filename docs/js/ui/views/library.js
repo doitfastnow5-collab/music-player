@@ -10,7 +10,7 @@ export const importButton = () => iconButton('plus', 'Import music', pickAndImpo
 
 export const emptyState = (title, text, action) => h('div', { class: 'empty' }, icon('note'), h('h2', {}, title), h('p', {}, text), action);
 
-const noMusic = () => emptyState('No music yet', 'Import audio files from the Files app. They are stored only on this device.',
+const noMusic = () => emptyState('No music yet', 'Import songs or a ZIP of an album from the Files app. They are stored only on this device.',
   h('button', { type: 'button', class: 'btn primary', onclick: pickAndImport }, 'Import music'));
 
 export function page(title, actions, body, { back = null } = {}) {

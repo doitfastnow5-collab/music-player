@@ -9,3 +9,6 @@ ff -f lavfi -i "sine=frequency=900:duration=40" -metadata title="שיר ארוך
 ff -f lavfi -i "sine=frequency=700:duration=30" "Some Artist - Untagged.wav"
 ff -f lavfi -i "sine=frequency=500:duration=4" -metadata title="Opus Song" o.opus
 echo "this is not audio" > fake.mp3; : > empty.mp3; head -c 3000 /dev/urandom > noise.m4a
+rm -rf album album.zip photos.zip broken.zip; mkdir album; cp Alpha.mp3 "album/Tone Band - 01 Alpha.mp3"; cp Bravo.mp3 "album/Tone Band - 02 Bravo.mp3"; cp long.flac "album/03 שיר.flac"; cp red.jpg album/cover.jpg
+zip -q -r album.zip album; zip -q photos.zip red.jpg blue.png; head -c 20000 album.zip > broken.zip
+rm -rf one; mkdir one; ff -f lavfi -i "sine=frequency=300:duration=5" -metadata title="From Zip" -metadata artist="Zip Band" one/z.mp3; cp Alpha.mp3 one/; rm -f one.zip; zip -q -r one.zip one

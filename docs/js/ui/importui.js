@@ -32,6 +32,7 @@ export async function importFiles(files) {
   } }, 'Stop'));
   const { close, closed } = openDialog([body, foot], { className: 'sheet form', label: 'Importing music', dismissable: false });
   const off = importer.on('progress', (p) => {
+    bar.max = p.total;
     bar.value = p.done;
     status.textContent = `${p.done} of ${p.total}`;
     name.textContent = p.current ?? '';

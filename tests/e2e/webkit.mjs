@@ -210,12 +210,19 @@ await test('nothing is wider than the screen', async () => {
   for (const h of ['library/songs', 'library/albums', 'library/artists', 'playlists', 'search', 'settings']) { await page((_, x) => { location.hash = `#/${x}`; }, h); await sleep(120);
     const wide = await page(() => [...document.querySelectorAll('#app *')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth + 1 || r.left < -1) && !e.closest('svg'); }).map((e) => e.className || e.tagName)); assert.deepEqual(wide, [], h); }
 });
+await test('import: a ZIP album goes in directly, stored whole and playable; a cut-off ZIP is reported', async () => {
+  await pickFiles(['one.zip', 'broken.zip']); await until(() => document.querySelector('dialog')?.textContent.includes('Import finished with problems'), 'finished', 30000);
+  const text = await page(() => document.querySelector('dialog').textContent); assert.match(text, /1 song added/); assert.match(text, /1 song already/); assert.match(text, /ZIP file is damaged/); await shot('zip'); await click('Done');
+  await playIt('From Zip'); await untilSt((x) => x.title === 'From Zip' && x.t > 0.3, 'plays'); 
+  assert.equal(await page(async ({ library, player }) => { player.pause(); const t = library.all().find((x) => x.title === 'From Zip'); const size = (await library.file(t.id)).size; await library.remove(t.id); player.queue.clear?.(); return size; }), readFileSync(FX + 'one/z.mp3').length);
+  assert.equal((await st()).size, 6);
+}, 'codecs');
 await test('service worker active, all files saved; app starts with the server stopped', async () => {
   await page(() => navigator.serviceWorker.ready.then(() => true)); await load(); const s = await until(async () => { const { offlineState } = await import('./js/core/offline.js'); const x = await offlineState(); return x.ready && x; }, 'files saved', 15000);
   online = false; await srv.close(); srv = null; await assert.rejects(fetch(APP)); await load(); assert.equal((await st()).size, 6); assert.ok(await page(() => !!navigator.serviceWorker.controller)); await page(() => { location.hash = '#/library/songs'; }); await until(() => document.querySelector('.track img')?.naturalWidth, 'artwork offline'); await shot('offline'); return s.version;
 });
 // Expected entries: the fallback in a private window, where WebKit refuses blobs, and the fake file.
-const unexpected = (list) => (list ?? []).filter((e) => !/^import:(store-retry|audio|unknown)/.test(e.where) && (codecs || e.where !== 'playback'));
+const unexpected = (list) => (list ?? []).filter((e) => !/^import:(store-retry|audio|unknown|zip)/.test(e.where) && (codecs || e.where !== 'playback'));
 await test('no unexpected script errors in the app log', async () => { assert.deepEqual(unexpected(await page(() => JSON.parse(localStorage.getItem('player.errors')))), []); });
 await wd('DELETE', S).catch(() => {}); srv ??= await serve(8140, docs); online = true; await open();
 await test('Library.add stores a song with artwork, in a private (ephemeral) window', async () => {
