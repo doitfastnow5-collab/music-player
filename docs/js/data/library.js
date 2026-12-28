@@ -95,8 +95,10 @@ export class Library extends Emitter {
   /** Saves details, audio and artwork together: either everything is stored or nothing is. */
   async add(track, blob, art) {
     const write = (fileRecord) => this.#db.tx(['tracks', 'files', 'art'], 'readwrite', (s) => {
-      if (art) s.art.put(art);
+      // The audio must be written first: when WebKit refuses a Blob after another write in the
+      // same transaction, the transaction never ends and the fallback below would never run.
       s.files.put(fileRecord);
+      if (art) s.art.put(art);
       s.tracks.add(track);
     });
     try {
