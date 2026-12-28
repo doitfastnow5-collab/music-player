@@ -4,10 +4,10 @@ const FX = '/tmp/fx/';
 const cors = { 'Access-Control-Allow-Origin': '*' };
 export async function mockMusic(ctx) {
   const mp3 = (n) => ({ status: 200, headers: { ...cors, 'Content-Type': 'audio/mpeg' }, body: readFileSync(FX + n) });
-  const song = (i) => ({ id: `s${i}`, title: `Sun Song ${i}`, duration: 4, is_streamable: true, access: { stream: true }, user: { name: 'Sun Band' }, artwork: { '480x480': 'https://archive.org/services/img/x' } });
+  const song = (i) => ({ id: `s${i}`, title: `Sun Song ${i}`, duration: 60, license: 'Attribution CC BY', is_streamable: true, access: { stream: true }, user: { name: 'Sun Band' }, artwork: { '480x480': 'https://archive.org/services/img/x' } });
   await ctx.route(/^https:\/\/(?!localhost)/, (r) => {
     const u = r.request().url();
-    if (/audius\.co\/v1\/tracks\/search/.test(u)) return r.fulfill({ headers: cors, json: { data: /sun/.test(u) ? [song(1), song(2), { ...song(3), is_stream_gated: true }] : [] } });
+    if (/audius\.co\/v1\/tracks\/search/.test(u)) return r.fulfill({ headers: cors, json: { data: /sun/.test(u) ? [song(1), song(2), { ...song(3), is_stream_gated: true }, { ...song(4), license: 'All rights reserved' }] : [] } });
     if (/audius\.co\/v1\/tracks\/s(\d)\/stream/.test(u)) return r.fulfill(mp3(/s1/.test(u) ? 'Alpha.mp3' : 'Bravo.mp3'));
     if (/advancedsearch/.test(u)) return r.fulfill({ headers: cors, json: { response: { docs: /sun/.test(u) ? [{ identifier: 'sun1', title: 'Sun Live', creator: 'Sun Band' }] : [] } } });
     if (/metadata\/sun1/.test(u)) return r.fulfill({ headers: cors, json: { metadata: { title: 'Sun Live', creator: 'Sun Band', collection: ['etree'] }, files: [{ name: 'a 1.mp3', format: 'VBR MP3', title: 'Opening', track: '1', length: '0:04' }, { name: 'b.mp3', format: 'VBR MP3', title: 'Closing', track: '2', length: '4.0' }, { name: 'a.flac', format: 'Flac' }] } });

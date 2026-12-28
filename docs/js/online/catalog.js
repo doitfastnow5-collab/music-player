@@ -22,9 +22,13 @@ const song = (src, key, fields) => ({
 });
 const text = (v) => (Array.isArray(v) ? v.join(', ') : typeof v === 'string' || typeof v === 'number' ? String(v) : '').trim();
 
+/** Anyone can upload to Audius, also copies of other people's songs. Only verified artists and open licences are shown. */
+const isCleared = (t) => t.user?.is_verified === true || /\bCC\b|creative commons|public domain/i.test(t.license ?? '');
+
 export async function searchSongs(query, signal) {
-  const { data } = await json(`${AUDIUS}/tracks/search?query=${encodeURIComponent(query)}&limit=30&${APP}`, signal);
-  return (data ?? []).filter((t) => t.is_streamable && !t.is_stream_gated && !t.is_delete && !t.is_unlisted && t.access?.stream !== false && t.duration < LONGEST)
+  const { data } = await json(`${AUDIUS}/tracks/search?query=${encodeURIComponent(query)}&limit=100&${APP}`, signal);
+  return (data ?? []).filter((t) => t.is_streamable && !t.is_stream_gated && !t.is_delete && !t.is_unlisted && t.access?.stream !== false
+    && t.duration >= 45 && t.duration < LONGEST && isCleared(t)).slice(0, 40)
     .map((t) => song('audius', t.id, {
       title: text(t.title), artist: text(t.user?.name), genre: text(t.genre), duration: t.duration || 0,
       year: text(t.release_date).slice(0, 4), artId: t.artwork?.['480x480'] ?? null,
