@@ -97,12 +97,13 @@ export async function songsOf(genres, signal) {
   return shuffled([...new Map(all.map((t) => [t.id, t])).values()]).slice(0, 15).map(fromAudius);
 }
 
+const FILE_NAME = /\d{4}[-._]\d\d[-._]\d\d|\bd\d+[-_. ]?t(rack)?\d+|\d[ds]\d*t\d+|\b(set|track) ?\d+/i; // the song has no real title
 /** Leaves out tuning and applause, and keeps one version of every song. */
 function once(tracks) {
   const seen = new Set();
   return tracks.filter((t) => {
     const key = normalize(`${t.title}|${t.artist}`);
-    if (t.duration < 45 || seen.has(key) || /^(intro|outro|crowd|tuning|banter|applause|encore|talk|stage|band intro|\W*$)/i.test(t.title)) return false;
+    if (t.duration < 45 || seen.has(key) || /^(intro|outro|crowd|tuning|banter|applause|encore|talk|stage|band intro|\W*$)/i.test(t.title) || FILE_NAME.test(t.title)) return false;
     seen.add(key);
     return true;
   });

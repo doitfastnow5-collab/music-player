@@ -20,6 +20,7 @@ export class Player extends Emitter {
   #token = 0;
   #wantPlay = false; // play was requested while the song is still being read from storage
   #loading = false;
+  #arriving = false; // the current song comes over the internet and has not started yet
   #heard = 0;
   #heardAt = 0;
   #counted = false;
@@ -43,7 +44,7 @@ export class Player extends Emitter {
       this.emit('state');
       if (!engine.playing) this.#persistPosition();
     });
-    engine.on('playing', () => { this.#failures = 0; this.emit('started'); this.#keepGoing(); });
+    engine.on('playing', () => { this.#failures = 0; this.emit('started'); if (this.#arriving) { this.#arriving = false; this.#prepare(); } this.#keepGoing(); });
     engine.on('time', () => { if (!this.#loading) this.#onTime(); });
     engine.on('duration', (d) => {
       if (this.#loading) return;
@@ -60,7 +61,7 @@ export class Player extends Emitter {
       this.emit('state');
     });
     engine.on('blocked', () => this.emit('notice', { text: 'Tap play to start the music.' }));
-    engine.on('stuck', () => this.emit('notice', { text: 'iOS stopped the sound. Close the app completely and open it again.', error: true }));
+    engine.on('stuck', (e) => this.emit('notice', { text: e?.network ? 'The internet connection is too slow for this song. Try another one.' : 'iOS stopped the sound. Close the app completely and open it again.', error: true }));
     engine.on('error', (e) => { if (!this.#loading) this.#onError(e); });
 
     library.on('change', ({ kind, ids }) => {
@@ -158,11 +159,12 @@ export class Player extends Emitter {
     if (index >= 0) { this.#skip(index); return; }
     const from = this.queue.current;
     if (!from) return;
+    const resume = this.playing;
     this.emit('notice', { text: 'Finding a similar song…' });
     this.#findSimilar().then(() => {
       if (this.queue.current !== from) return; // something else was chosen meanwhile
       const i = this.queue.nextIndex();
-      if (i >= 0) this.#skip(i); else this.emit('notice', { text: 'No similar song was found. Check the internet connection.', error: true });
+      if (i >= 0) this.#skip(i, resume); else this.emit('notice', { text: 'No similar song was found. Check the internet connection.', error: true });
     });
   }
 
@@ -194,9 +196,8 @@ export class Player extends Emitter {
     return finding.done;
   }
 
-  #skip(index) {
+  #skip(index, resume = this.playing) {
     if (index < 0) return;
-    const resume = this.playing;
     this.queue.goto(index);
     this.#queueChanged();
     this.#start(resume);
@@ -251,6 +252,7 @@ export class Player extends Emitter {
 
     // An online song that is not here yet is played while it loads, so a tap is answered at once.
     const url = this.#sources.peek(id) ?? (this.#retried === id || this.#guests.has(id) ? null : this.library.streamOf(id));
+    this.#arriving = !!url?.startsWith('http');
     if (url) {
       this.#loading = false;
       this.#wantPlay = false;
@@ -306,7 +308,9 @@ export class Player extends Emitter {
     const ids = [...new Set([q.index, q.autoIndex(), q.nextIndex(), q.prevIndex()].map((i) => q.idAt(i)).filter(Boolean))];
     this.#sources.retain(ids);
     const streaming = !this.#sources.peek(q.currentId) && this.library.streamOf(q.currentId) && !this.library.needsSaving(q.currentId);
-    for (const id of ids) if (!streaming || id !== q.currentId) this.#sources.ensure(id).catch((err) => reportError(err, 'prepare'));
+    // The song that is wanted now gets the whole connection first; its neighbours follow once it plays.
+    const wanted = ids.filter((id) => (id === q.currentId ? !streaming : !this.#arriving || !this.library.streamOf(id)));
+    for (const id of wanted) this.#sources.ensure(id).catch((err) => reportError(err, 'prepare'));
     this.#media.prepare(ids.map((id) => this.#resolve(id)));
   }
 

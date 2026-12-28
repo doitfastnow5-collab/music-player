@@ -230,7 +230,9 @@ export class AudioEngine extends Emitter {
       return;
     }
     this.#good = 0;
-    if (++this.#still < 4) return;
+    // A song that is still arriving over the internet only needs time; starting over would make it worse.
+    const arriving = this.#url.startsWith('http') && el.readyState < 3;
+    if (++this.#still < (arriving ? 25 : 4)) return;
     this.#still = 0;
     const n = this.#recoveries++;
     reportError(new Error(`Playback stood still, recovery step ${n + 1}`), 'watchdog');
@@ -238,7 +240,7 @@ export class AudioEngine extends Emitter {
       this.reload(n === 1);
     } else {
       this.pause();
-      this.emit('stuck');
+      this.emit('stuck', { network: arriving });
     }
   }
 }
